@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Ganesh-Chavhan96/todo-golang/internal/gen/auth/v1;authv1";
+
+// UserService is the internal user lookup API of the auth service.
+//
+// It isn't public. Every call must carry the metadata
+// "authorization: Bearer <service token>" (see docs/design/grpc-auth.md).
+//
+// Status codes used by all methods:
+//   INVALID_ARGUMENT  a request field breaks its rules
+//   UNAUTHENTICATED   the service token is missing or wrong
+//   UNAVAILABLE       the service can't serve the request now
+//   INTERNAL          unexpected failure
+service UserService {
+  // GetUser returns one user by ID. It returns NOT_FOUND if there is none.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+
+  // LookupUser returns one user by email or username, ignoring case.
+  // It returns NOT_FOUND if there is none.
+  rpc LookupUser(LookupUserRequest) returns (LookupUserResponse);
+
+  // BatchGetUsers returns the users that exist among up to 100 IDs.
+  // Unknown IDs are left out, and duplicate IDs return one user.
+  // The order of the result isn't guaranteed.
+  rpc BatchGetUsers(BatchGetUsersRequest) returns (BatchGetUsersResponse);
+}
+
+// User is the public profile of an account. It never carries password data.
+message User {
+  // UUIDv7 in canonical text form.
+  string id = 1;
+  string email = 2;
+  string username = 3;
+  string display_name = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message GetUserRequest {
+  // Required. UUIDv7 in canonical text form.
+  string user_id = 1;
+}
+
+message GetUserResponse {
+  User user = 1;
+}
+
+message LookupUserRequest {
+  // Required: exactly one must be set and not empty.
+  oneof identifier {
+    // Email address, at most 254 characters.
+    string email = 1;
+    // Matches ^[A-Za-z0-9_]{3,32}$.
+    string username = 2;
+  }
+}
+
+message LookupUserResponse {
+  User user = 1;
+}
+
+message BatchGetUsersRequest {
+  // 1 to 100 entries, each a UUIDv7 in canonical text form.
+  // More than 100 entries returns INVALID_ARGUMENT.
+  repeated string user_ids = 1;
+}
+
+message BatchGetUsersResponse {
+  repeated User users = 1;
+}

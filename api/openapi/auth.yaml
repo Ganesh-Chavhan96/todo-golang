@@ -1,0 +1,723 @@
+openapi: 3.0.3
+info:
+  title: Todo-Golang auth API
+  version: 1.0.0
+  description: |
+    Public REST API of the auth service.
+
+    Every error uses the `Error` schema. Clients rely on `error.code`, not on `error.message`.
+
+    | Code | Status |
+    |---|---|
+    | `validation_failed` | 400 |
+    | `invalid_cursor` | 400 (not used by this API) |
+    | `unauthenticated` | 401 |
+    | `forbidden` | 403 (not used by this API) |
+    | `not_found` | 404 |
+    | `conflict` | 409 |
+    | `rate_limited` | 429 |
+    | `internal` | 500 |
+    | `unavailable` | 503 |
+
+    Request bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all return 400 `validation_failed`.
+
+    Authenticated requests are limited per user (20 per second, burst 40). Login is limited per account
+    (5 per minute) and per IP address (20 per minute). Limits are configurable and fail open.
+    Token revocation checks fail closed with 503.
+  license:
+    name: Proprietary
+    url: https://github.com/Ganesh-Chavhan96/todo-golang
+servers:
+  - url: /
+    description: The auth service, directly or through Traefik
+tags:
+  - name: auth
+    description: Registration and sessions
+  - name: profile
+    description: The signed-in user
+  - name: keys
+    description: Public keys for token verification
+  - name: operations
+    description: Health and metrics (unversioned)
+security:
+  - bearerAuth: []
+
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Register a user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: asha@example.com
+              username: asha
+              password: correct-horse-battery
+              display_name: Asha Rao
+      responses:
+        '201':
+          description: The user was created. No tokens are issued, so sign in next.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 01928c7e-6b3a-7c21-9f4d-2a6b8e1c5d70
+                email: asha@example.com
+                username: asha
+                display_name: Asha Rao
+                created_at: '2026-12-23T10:00:00Z'
+                updated_at: '2026-12-23T10:00:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with email or username
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              identifier: asha@example.com
+              password: correct-horse-battery
+      responses:
+        '200':
+          description: Signed in
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJFZERTQSIsImtpZCI6ImsxIn0.eyJzdWIiOiJ1c2VyIn0.c2lnbmF0dXJl
+                token_type: Bearer
+                expires_in: 900
+                refresh_token: dGhpcy1pcy1hbi1leGFtcGxlLXJlZnJlc2gtdG9rZW4
+                refresh_expires_in: 604800
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          description: Unknown account or wrong password. The response doesn't say which.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: unauthenticated
+                  message: invalid credentials
+                  request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+                  details: []
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refreshTokens
+      summary: Rotate the refresh token
+      description: |
+        Returns a new token pair and invalidates the presented refresh token.
+        Presenting an already used refresh token revokes its whole token family.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refresh_token: dGhpcy1pcy1hbi1leGFtcGxlLXJlZnJlc2gtdG9rZW4
+      responses:
+        '200':
+          description: A new token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJFZERTQSIsImtpZCI6ImsxIn0.eyJzdWIiOiJ1c2VyIn0.bmV3c2lnbmF0dXJl
+                token_type: Bearer
+                expires_in: 900
+                refresh_token: YW5vdGhlci1leGFtcGxlLXJlZnJlc2gtdG9rZW4tMDI
+                refresh_expires_in: 604800
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Sign out
+      description: |
+        Revokes the family of the refresh token and the access token used for this request.
+        An unknown, expired or already revoked refresh token, or one that belongs to another user,
+        is ignored and still returns 204.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refresh_token: dGhpcy1pcy1hbi1leGFtcGxlLXJlZnJlc2gtdG9rZW4
+      responses:
+        '204':
+          description: Signed out
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/me:
+    get:
+      tags: [profile]
+      operationId: getMe
+      summary: Get the signed-in user
+      responses:
+        '200':
+          description: The profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 01928c7e-6b3a-7c21-9f4d-2a6b8e1c5d70
+                email: asha@example.com
+                username: asha
+                display_name: Asha Rao
+                created_at: '2026-12-23T10:00:00Z'
+                updated_at: '2026-12-23T10:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      tags: [profile]
+      operationId: updateMe
+      summary: Update the signed-in user
+      description: Send at least one field. Omitted fields don't change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+            example:
+              display_name: Asha R.
+      responses:
+        '200':
+          description: The updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 01928c7e-6b3a-7c21-9f4d-2a6b8e1c5d70
+                email: asha@example.com
+                username: asha
+                display_name: Asha R.
+                created_at: '2026-12-23T10:00:00Z'
+                updated_at: '2026-12-23T11:30:00Z'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/me/password:
+    post:
+      tags: [profile]
+      operationId: changePassword
+      summary: Change the password
+      description: A wrong current password returns 400 `validation_failed` on `current_password`, not 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+            example:
+              current_password: correct-horse-battery
+              new_password: staple-orbit-lantern
+      responses:
+        '204':
+          description: The password was changed
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /api/v1/auth/.well-known/jwks.json:
+    get:
+      tags: [keys]
+      operationId: getJwks
+      summary: Get the public keys that verify access tokens
+      security: []
+      responses:
+        '200':
+          description: JSON Web Key Set
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JWKSet'
+              example:
+                keys:
+                  - kty: OKP
+                    crv: Ed25519
+                    x: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
+                    kid: k1
+                    use: sig
+                    alg: EdDSA
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /healthz:
+    get:
+      tags: [operations]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        '200':
+          description: The process is running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+              example:
+                status: ok
+        '500':
+          $ref: '#/components/responses/Internal'
+
+  /readyz:
+    get:
+      tags: [operations]
+      operationId: getReadiness
+      summary: Readiness check
+      security: []
+      responses:
+        '200':
+          description: The service can take traffic
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+              example:
+                status: ok
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: getMetrics
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Metrics in the Prometheus text format
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: |
+                # TYPE http_requests_total counter
+                http_requests_total{method="GET",code="200"} 42
+        '500':
+          $ref: '#/components/responses/Internal'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Ed25519 (EdDSA) access token with a 15-minute lifetime. The `sub` claim is the user ID,
+        `jti` identifies the token for revocation and the `kid` header selects the key in the JWKS.
+
+  headers:
+    RetryAfter:
+      description: Seconds to wait before trying again
+      schema:
+        type: integer
+        minimum: 1
+      example: 12
+    RateLimitLimit:
+      description: Requests allowed in the current window
+      schema:
+        type: integer
+        minimum: 1
+      example: 5
+    RateLimitRemaining:
+      description: Requests left
+      schema:
+        type: integer
+        minimum: 0
+      example: 0
+    RateLimitReset:
+      description: Seconds until the allowance is restored
+      schema:
+        type: integer
+        minimum: 0
+      example: 12
+
+  responses:
+    ValidationFailed:
+      description: A field or the body is invalid
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: validation_failed
+              message: the request is invalid
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details:
+                - field: password
+                  issue: must be at least 8 characters
+    Unauthenticated:
+      description: The token is missing, invalid, expired or revoked
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: unauthenticated
+              message: authentication required
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details: []
+    Conflict:
+      description: The email or username is already taken, ignoring case
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: conflict
+              message: the account already exists
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details:
+                - field: username
+                  issue: already taken
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: rate_limited
+              message: too many requests
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details: []
+    Internal:
+      description: Unexpected failure
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: internal
+              message: something went wrong
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details: []
+    Unavailable:
+      description: A dependency the request needs isn't available
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: unavailable
+              message: try again later
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details: []
+
+  schemas:
+    UserID:
+      type: string
+      format: uuid
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+      minLength: 36
+      maxLength: 36
+    Email:
+      type: string
+      format: email
+      pattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+      minLength: 3
+      maxLength: 254
+    Username:
+      type: string
+      pattern: '^[A-Za-z0-9_]{3,32}$'
+      minLength: 3
+      maxLength: 32
+    DisplayName:
+      type: string
+      pattern: '^\S(.*\S)?$'
+      minLength: 1
+      maxLength: 64
+    NewPassword:
+      type: string
+      format: password
+      pattern: '^[^\x00-\x1F\x7F]+$'
+      minLength: 8
+      maxLength: 128
+    ExistingPassword:
+      type: string
+      format: password
+      minLength: 1
+      maxLength: 128
+    RefreshToken:
+      type: string
+      description: Opaque, single-use token that lasts 7 days
+      pattern: '^[A-Za-z0-9_-]{43}$'
+      minLength: 43
+      maxLength: 43
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, username, password]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        username:
+          $ref: '#/components/schemas/Username'
+        password:
+          $ref: '#/components/schemas/NewPassword'
+        display_name:
+          $ref: '#/components/schemas/DisplayName'
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [identifier, password]
+      properties:
+        identifier:
+          type: string
+          description: Email or username, ignoring case
+          pattern: '^([A-Za-z0-9_]{3,32}|[^@\s]+@[^@\s]+\.[^@\s]+)$'
+          minLength: 3
+          maxLength: 254
+        password:
+          $ref: '#/components/schemas/ExistingPassword'
+    RefreshRequest:
+      type: object
+      additionalProperties: false
+      required: [refresh_token]
+      properties:
+        refresh_token:
+          $ref: '#/components/schemas/RefreshToken'
+    UpdateProfileRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        username:
+          $ref: '#/components/schemas/Username'
+        display_name:
+          $ref: '#/components/schemas/DisplayName'
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          $ref: '#/components/schemas/ExistingPassword'
+        new_password:
+          $ref: '#/components/schemas/NewPassword'
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, refresh_token, refresh_expires_in]
+      properties:
+        access_token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$'
+          maxLength: 4096
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: Access token lifetime in seconds (900 by default)
+          minimum: 1
+        refresh_token:
+          $ref: '#/components/schemas/RefreshToken'
+        refresh_expires_in:
+          type: integer
+          description: Refresh token lifetime in seconds (604800 by default)
+          minimum: 1
+    User:
+      type: object
+      required: [id, email, username, display_name, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/UserID'
+        email:
+          $ref: '#/components/schemas/Email'
+        username:
+          $ref: '#/components/schemas/Username'
+        display_name:
+          $ref: '#/components/schemas/DisplayName'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    JWK:
+      type: object
+      required: [kty, crv, x, kid, use, alg]
+      properties:
+        kty:
+          type: string
+          enum: [OKP]
+        crv:
+          type: string
+          enum: [Ed25519]
+        x:
+          type: string
+          description: Public key, base64url without padding
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        kid:
+          type: string
+          minLength: 1
+          maxLength: 64
+        use:
+          type: string
+          enum: [sig]
+        alg:
+          type: string
+          enum: [EdDSA]
+    JWKSet:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/JWK'
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, request_id, details]
+          properties:
+            code:
+              type: string
+              enum:
+                - validation_failed
+                - unauthenticated
+                - forbidden
+                - not_found
+                - conflict
+                - invalid_cursor
+                - rate_limited
+                - unavailable
+                - internal
+            message:
+              type: string
+            request_id:
+              type: string
+            details:
+              type: array
+              description: Empty when there are no field errors
+              items:
+                type: object
+                required: [field, issue]
+                properties:
+                  field:
+                    type: string
+                  issue:
+                    type: string
