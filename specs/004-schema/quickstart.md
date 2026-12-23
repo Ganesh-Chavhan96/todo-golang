@@ -17,7 +17,9 @@ Run in Git Bash. It uses the goose CLI with the modernc driver, and doesn't crea
 ```bash
 for svc in auth todo; do
   dir="internal/$svc/store/migrations"
-  db="$(mktemp -d)/$svc.db"
+  tmp="$(mktemp -d)"
+  # Git Bash doesn't convert a /tmp path that has a query string.
+  db="$(cygpath -m "$tmp" 2>/dev/null || echo "$tmp")/$svc.db"
   for cmd in up reset up; do
     CGO_ENABLED=0 go run github.com/pressly/goose/v3/cmd/goose@v3.30.0 \
       -dir "$dir" sqlite3 "$db?_pragma=foreign_keys(1)" "$cmd"
