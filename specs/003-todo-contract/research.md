@@ -22,7 +22,7 @@ The design fixes the endpoints, errors, cursor, rate limits and events. These de
 | 16 | Removing a member, or their leaving, unassigns all their todos in the project, trashed ones included, with one `TodoAssigned` event and a new `version` each (D3) | An assignee must be a member | Keep the assignee |
 | 17 | Trashing a project cancels its pending invitations with one `InviteCancelled` each, and restoring doesn't revive them (D4) | A trashed project can't be joined | Keep them pending |
 | 18 | A move raises the moved todo's `version`. Neighbor renumbering and subtask changes raise none (D5) | Only changes to the todo itself make an edit stale | Raise on every related change |
-| 19 | A trashed project and its contents are 404, including permanent delete of one of its todos. Restoring such a todo is 409 | The project is the unit to restore or delete | 409 everywhere |
+| 19 | A trashed project and its contents are 404, including permanent delete of one of its todos. Restoring such a todo is 409 for the owner | The project is the unit to restore or delete | 409 everywhere |
 | 20 | A pending invitation past `expires_at` is reported as `expired` and doesn't block a re-invite (issue #20) | Status reflects what the invitee can do | Report `pending` until a job updates it |
 | 21 | The invitee's inbox still lists a trashed project's cancelled invitations, and accepting or declining one is 409 | The invitee can see what happened to the invitation | Hide them and return 404 |
 | 22 | Authorization runs before state checks, so a collaborator restoring a todo of a trashed project gets 403 and the owner 409 | State is disclosed only to callers who may act | State checks first |
