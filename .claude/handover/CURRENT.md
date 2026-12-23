@@ -10,9 +10,10 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 - Phase 0 (brainstorm) and Phase 1 (research): done
 - Phase 2 (design): **approved** 2026-12-23. See `docs/design/phase2-design.md`
-- Phase 3 (build): stage S0 is complete once the S0-5 PR (move the handover into `.claude/` and tidy docs, issue #12) merges
-  - S0-1: done. Repo https://github.com/Ganesh-Chavhan96/todo-golang (private, squash-only), 18 labels, 12 milestones, backlog issues #1–#5
+- Phase 3 (build): stage S0 is complete. S1 (specs) is next
+  - S0-1: done. Repo https://github.com/Ganesh-Chavhan96/todo-golang (private, squash-only), 18 labels, 12 milestones, backlog in GitHub issues labelled `backlog`
   - S0-2 (Spec Kit and constitution), S0-3 (CI, golangci-lint and go-task) and S0-4 (design docs): done. PRs #7, #10 and #11 are merged
+  - S0-5 (handover move and doc tidy, PR #13) and S0-6 (review follow-ups, issue #22): done
 - Nice-to-haves are GitHub issues labelled `backlog`
 - `docs/` holds only project material. Agent workflow files live under `.claude/`
 
@@ -63,8 +64,8 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 1. S1 specs, 4 items in parallel:
    - S1-1: stories and Gherkin
-   - S1-2: `auth.yaml` and proto (with buf)
-   - S1-3: `todo.yaml`
+   - S1-2: `auth.yaml` and proto (with buf), including internal gRPC authentication (issue #21)
+   - S1-3: `todo.yaml`, including pagination of member and subtask lists (issue #21)
    - S1-4: DBML and migrations
 
 Build stages after that: S2 platform, S3 auth, S4 projects and invitations, S5 board, S6 events and hardening, S7 frontend, S8 e2e and concurrency, S9 k3d, S10 load test, S11 design note and demo.

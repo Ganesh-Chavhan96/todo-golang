@@ -14,10 +14,10 @@ Keep reports compact: verdict, must-fix and should-fix findings with file:line, 
 
 ## Merging
 
-After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
+After the reviewer approves and CI has no failing or pending checks (skipped jobs are fine), the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
 
 - Pass the PR number, and give `--match-head-commit` the SHA of the commit you reviewed.
-- Merge only with an `approve` verdict and every CI check green. Otherwise, don't merge, and report why.
+- Merge only with an `approve` verdict and no failing or pending CI checks (skipped jobs are fine). Otherwise, don't merge, and report why.
 - Cleanup covers only the merged PR's worktree and local branch (`git worktree remove`, `git branch -D`). If the worktree has uncommitted changes, leave it and report it.
 
 Rules:
