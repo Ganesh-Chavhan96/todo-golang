@@ -32,7 +32,7 @@ Write one DBML file and one goose migration per database, from [design §3](../.
 | 2. Layering and layout | Pass. Each service owns its database. SQL stays under `store/` |
 | 3. Error contract | Not affected |
 | 4. Cursor pagination | Pass. Every list has a unique keyset index. No `OFFSET` |
-| 5. Testing | Pass under constitution 1.1.0 (amendment approved by the user, 2026-12-23). These are developer-facing stories with no running service to test black-box, so `validate.py` checks the acceptance scenarios instead of Gherkin `.feature` files. Store integration tests come in S3-1 and S4-1 |
+| 5. Testing | Pass under constitution 2.0.0 (amendment approved by the user, 2026-12-23). These are developer-facing stories with no running service to test black-box, so `validate.py` checks the acceptance scenarios instead of Gherkin `.feature` files. Store integration tests come in S3-1 and S4-1 |
 | 6. Security | Pass. Only password and token hashes are stored |
 | 7. and 8. Operations and simplicity | Pass. No new runtime dependency |
 

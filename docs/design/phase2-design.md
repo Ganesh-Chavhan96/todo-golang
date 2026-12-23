@@ -240,7 +240,7 @@ Delivery:
 | Who can list members and project invitations? | Collaborators can list members. Only the owner can list project invitations (collaborators get 403) |
 | What is `due_date`? | A nullable UTC RFC 3339 date-time. A todo is overdue when `due_date` has passed and its status isn't `done` |
 | Go module path | `github.com/Ganesh-Chavhan96/todo-golang` |
-| Do developer-facing stories need Gherkin? | No, they may be checked by scripts and lint instead (constitution 1.1.0) |
+| Do developer-facing stories need Gherkin? | No, they may be checked by scripts and lint instead (constitution 2.0.0) |
 
 ## 7. Queue emulator
 
