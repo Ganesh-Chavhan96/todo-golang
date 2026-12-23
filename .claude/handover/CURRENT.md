@@ -43,7 +43,7 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 - OTel → Collector → Zipkin and Prometheus. Docker Compose for dev, k3d for deployment
 - Private monorepo `todo-golang` under `Ganesh-Chavhan96`, one branch per issue, worktrees for parallel developers, squash merge with a conventional-commit title
 - The supervisor never writes code. It delegates to researcher, developer-1 to developer-4, tester and reviewer. A developer runs the `/speckit-*` steps. Fix loop: at most 2 rounds, then ask the user
-- Added in S1 (full list: `docs/design/phase2-design.md` §6):
+- Added in S1 (decisions in `docs/design/phase2-design.md` §6; error precedence and limit rules in `api/openapi/todo.yaml`; priority storage in the todo migration; gRPC token in `docs/design/grpc-auth.md`):
   - A password change revokes the user's other refresh families and keeps the current session. Access tokens carry a `sid` (`family_id`) claim
   - Internal gRPC auth: static shared bearer token `INTERNAL_GRPC_TOKEN` (min 43 characters), optional `INTERNAL_GRPC_TOKEN_PREVIOUS` for rotation, plaintext inside Compose/k3d (`docs/design/grpc-auth.md`). S2-4 and S9 must supply it to both services
   - A removed or departed member's todos are unassigned (version bumped). Trashing a project cancels pending invites. A move bumps the version; trash, restore and subtask changes don't
@@ -64,6 +64,8 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 - Spec, docs and config items get one combined test-and-review pass by the reviewer (ask the user if over ~200 lines)
 - Re-review briefs carry the full earlier findings list
 - Each agent uses its own scratchpad subfolder (a script collision happened in S1)
+- Handover updates are edited directly on main and pushed without an issue or PR, and without tester or reviewer
+- Speed: no `gh pr checks --watch` waits (check once at the end); tools installed once and reused (no repeated npx downloads, goose as an installed binary); Spec Kit steps only for feature items, not for docs, config or tooling; the tester runs at low effort for mechanical re-checks
 - Session hygiene: update this file at every milestone and at the 70% warning. The user runs `/clear` at stage boundaries, then says "continue from the handover"
 
 ## Claude tooling
@@ -87,6 +89,7 @@ Carry-overs:
 - #20: expire stale invites before insert (S4)
 - #36: `display_name` default `''` conflicts with the contract minimum of 1 (fix in S3)
 - Purge must delete activity rows explicitly (S5-3)
+- #19: Swagger UI paths for the 2 services (S2-4 and S3-3)
 - Backlog issues #32–#43
 
 Build stages: S2 platform, S3 auth, S4 projects and invitations, S5 board, S6 events and hardening, S7 frontend, S8 e2e and concurrency, S9 k3d, S10 load test, S11 design note and demo.
