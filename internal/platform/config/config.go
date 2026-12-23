@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,9 +28,10 @@ type Common struct {
 	LogLevel        string
 	LogFormat       string // "json" or "text"
 	ShutdownTimeout time.Duration
+	TrustedProxies  []netip.Prefix // proxies whose X-Forwarded-For is believed
 
-	InternalGRPCToken         string
-	InternalGRPCTokenPrevious string // empty when unset
+	InternalGRPCToken         string `json:"-"`
+	InternalGRPCTokenPrevious string `json:"-"` // empty when unset
 
 	APIUserRPS   int
 	APIUserBurst int
@@ -59,7 +61,7 @@ type Todo struct {
 // CursorKey is one version of the cursor HMAC key.
 type CursorKey struct {
 	Version string // "v1", "v2" and so on
-	Key     []byte
+	Key     []byte `json:"-"`
 }
 
 // LookupFunc returns the value of an environment variable, like os.LookupEnv.
@@ -125,6 +127,7 @@ func (l *loader) common(httpAddr, dbPath string) Common {
 		LogLevel:        l.logLevel("LOG_LEVEL", "info"),
 		LogFormat:       l.oneOf("LOG_FORMAT", "json", "json", "text"),
 		ShutdownTimeout: l.positiveDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
+		TrustedProxies:  l.cidrs("TRUSTED_PROXIES"),
 
 		InternalGRPCToken:         l.token("INTERNAL_GRPC_TOKEN", true),
 		InternalGRPCTokenPrevious: l.token("INTERNAL_GRPC_TOKEN_PREVIOUS", false),
@@ -179,6 +182,24 @@ func (l *loader) positiveInt(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// cidrs parses a comma-separated list such as "10.0.0.0/8,fd00::/8".
+func (l *loader) cidrs(name string) []netip.Prefix {
+	v := l.str(name, "")
+	if v == "" {
+		return nil
+	}
+	var prefixes []netip.Prefix
+	for _, entry := range strings.Split(v, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(entry))
+		if err != nil {
+			l.fail(name, "%q is not a CIDR", entry)
+			continue
+		}
+		prefixes = append(prefixes, prefix.Masked())
+	}
+	return prefixes
 }
 
 func (l *loader) token(name string, required bool) string {
