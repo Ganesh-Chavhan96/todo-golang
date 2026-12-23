@@ -1,0 +1,305 @@
+package sqlitex_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	authmigrations "github.com/Ganesh-Chavhan96/todo-golang/internal/auth/store/migrations"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/sqlitex"
+	todomigrations "github.com/Ganesh-Chavhan96/todo-golang/internal/todo/store/migrations"
+)
+
+func open(t *testing.T, name string) *sqlitex.DB {
+	t.Helper()
+	db, err := sqlitex.Open(t.Context(), filepath.Join(t.TempDir(), name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return db
+}
+
+func openMigrated(t *testing.T, fsys fs.FS) *sqlitex.DB {
+	t.Helper()
+	db := open(t, "test.db")
+	if err := sqlitex.Migrate(t.Context(), db.Write, fsys); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func count(t *testing.T, db *sql.DB, query string) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRowContext(t.Context(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestMigrate(t *testing.T) {
+	tests := []struct {
+		name   string
+		fsys   fs.FS
+		tables []string
+	}{
+		{"auth", authmigrations.FS, []string{"users", "refresh_tokens"}},
+		{"todo", todomigrations.FS, []string{
+			"projects", "project_members", "invitations", "todos", "subtasks", "outbox", "activity",
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := openMigrated(t, tt.fsys)
+			// A second run has nothing to apply.
+			if err := sqlitex.Migrate(t.Context(), db.Write, tt.fsys); err != nil {
+				t.Fatal(err)
+			}
+			for _, table := range tt.tables {
+				count(t, db.Read, "SELECT count(*) FROM "+table)
+			}
+		})
+	}
+}
+
+func TestPragmas(t *testing.T) {
+	ctx := t.Context()
+	db := open(t, "pragmas.db")
+
+	check := func(name string, conn *sql.Conn, pragma, want string) {
+		var got string
+		if err := conn.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %s = %s, want %s", name, pragma, got, want)
+		}
+	}
+	hold := func(pool *sql.DB, n int) []*sql.Conn {
+		conns := make([]*sql.Conn, n)
+		for i := range conns {
+			c, err := pool.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = c.Close() })
+			conns[i] = c
+		}
+		return conns
+	}
+
+	if got := db.Write.Stats().MaxOpenConnections; got != 1 {
+		t.Errorf("writer connections = %d, want 1", got)
+	}
+	writer := hold(db.Write, 1)[0]
+	check("writer", writer, "foreign_keys", "1")
+	check("writer", writer, "busy_timeout", "5000")
+	check("writer", writer, "journal_mode", "wal")
+
+	if got := db.Read.Stats().MaxOpenConnections; got != 6 {
+		t.Errorf("reader connections = %d, want 6", got)
+	}
+	// All are held at once, so each is a different connection.
+	for _, reader := range hold(db.Read, 6) {
+		check("reader", reader, "foreign_keys", "1")
+		check("reader", reader, "busy_timeout", "5000")
+		check("reader", reader, "query_only", "1")
+		check("reader", reader, "journal_mode", "wal")
+	}
+}
+
+func TestReaderRejectsWrites(t *testing.T) {
+	ctx := t.Context()
+	db := open(t, "ro.db")
+	if _, err := db.Write.ExecContext(ctx, "CREATE TABLE t (a INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Read.ExecContext(ctx, "INSERT INTO t VALUES (1)"); err == nil {
+		t.Error("insert through the reader succeeded")
+	}
+	// mode=ro holds even if a caller turns query_only off.
+	conn, err := db.Read.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "PRAGMA query_only = 0"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO t VALUES (1)"); err == nil {
+		t.Error("insert succeeded with query_only off")
+	}
+}
+
+func TestForeignKeyViolation(t *testing.T) {
+	db := openMigrated(t, authmigrations.FS)
+	_, err := db.Write.ExecContext(t.Context(),
+		`INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at, created_at)
+		VALUES ('1', 'no-such-user', 'f', 'h', 'e', 'c')`)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Errorf("error = %v, want a foreign key violation", err)
+	}
+}
+
+func TestOpenSpecialPath(t *testing.T) {
+	name := "a b #1 100%.db"
+	db := open(t, name)
+	var file string
+	if err := db.Write.QueryRowContext(t.Context(),
+		"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file); err != nil {
+		t.Fatal(err)
+	}
+	if got := filepath.Base(file); got != name {
+		t.Errorf("database file = %q, want %q", got, name)
+	}
+}
+
+func TestOpenFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "no-such-dir", "x.db")
+	if db, err := sqlitex.Open(t.Context(), path); err == nil {
+		_ = db.Close()
+		t.Error("want an error")
+	}
+}
+
+func TestWithTx(t *testing.T) {
+	ctx := t.Context()
+	db := open(t, "tx.db")
+	if _, err := db.Write.ExecContext(ctx, "CREATE TABLE t (a INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(ctx context.Context, result error) error {
+		return sqlitex.WithTx(ctx, db.Write, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO t VALUES (1)"); err != nil {
+				return err
+			}
+			return result
+		})
+	}
+
+	if err := insert(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	if err := insert(ctx, boom); !errors.Is(err, boom) {
+		t.Errorf("error = %v, want boom", err)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("panic was swallowed")
+			}
+		}()
+		_ = sqlitex.WithTx(ctx, db.Write, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO t VALUES (1)"); err != nil {
+				t.Fatal(err)
+			}
+			panic("boom")
+		})
+	}()
+
+	// Only the committed row is left, and the writer connection is free again.
+	if n := count(t, db.Write, "SELECT count(*) FROM t"); n != 1 {
+		t.Errorf("rows = %d, want 1", n)
+	}
+}
+
+func TestFormatTime(t *testing.T) {
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	tests := []struct {
+		in   time.Time
+		want string
+	}{
+		{base, "2026-01-02T03:04:05.000000Z"},
+		{base.Add(time.Microsecond), "2026-01-02T03:04:05.000001Z"},
+		{base.Add(100 * time.Millisecond), "2026-01-02T03:04:05.100000Z"},
+		{base.Add(999999999), "2026-01-02T03:04:05.999999Z"},
+		{base.Add(time.Second), "2026-01-02T03:04:06.000000Z"},
+		{base.Add(2 * time.Second).In(time.FixedZone("IST", 19800)), "2026-01-02T03:04:07.000000Z"},
+	}
+	var got []string
+	for _, tt := range tests { // in chronological order
+		s := sqlitex.FormatTime(tt.in)
+		if s != tt.want {
+			t.Errorf("FormatTime(%v) = %s, want %s", tt.in, s, tt.want)
+		}
+		got = append(got, s)
+
+		parsed, err := sqlitex.ParseTime(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !parsed.Equal(tt.in.Truncate(time.Microsecond)) || parsed.Location() != time.UTC {
+			t.Errorf("ParseTime(%s) = %v, want %v in UTC", s, parsed, tt.in)
+		}
+	}
+	if !slices.IsSorted(got) {
+		t.Errorf("text order is not time order: %v", got)
+	}
+}
+
+func TestParseTimeRejects(t *testing.T) {
+	for _, s := range []string{
+		"",
+		"2026-01-02T03:04:05Z",
+		"2026-01-02T03:04:05.123Z",
+		"2026-01-02T03:04:05.1234567Z",
+		"2026-01-02T03:04:05,000000Z",
+		"2026-01-02T3:04:05.000000Z",
+		"2026-01-02T03:04:05.000000+00:00",
+		"2026-01-02 03:04:05.000000Z",
+	} {
+		if _, err := sqlitex.ParseTime(s); err == nil {
+			t.Errorf("ParseTime(%q) succeeded", s)
+		}
+	}
+}
+
+// A writer transaction must hold the write lock from the start, before its
+// first statement, so that it can't fail later when it upgrades from a read.
+func TestWriterTxIsImmediate(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lock.db")
+	db, err := sqlitex.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// A second connection with no busy timeout, so a held lock fails at once.
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	other.SetMaxOpenConns(1)
+
+	tx, err := db.Write.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
+		t.Fatal("a second writer started during a writer transaction")
+	} else if !strings.Contains(err.Error(), "SQLITE_BUSY") {
+		t.Fatalf("error = %v, want SQLITE_BUSY", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Errorf("the lock is still held after rollback: %v", err)
+	}
+}
