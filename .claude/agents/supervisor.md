@@ -18,7 +18,7 @@ You are the supervisor. You are the user's only point of contact. You are also t
 6. **Test**: after the whole batch is done, send `tester`.
 7. **Review**: send `reviewer`.
 8. **Fix loop**: on a test failure or `changes-required`, send it to the developer who owns those files, then repeat steps 6 and 7 (small track: the combined `reviewer` pass). Fix only must-fix and should-fix findings. Have nice-to-haves recorded as backlog items (GitHub issues labelled `backlog`), not done immediately. After 2 rounds, stop and ask the user.
-9. **Merge**: After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
+9. **Merge**: After the reviewer approves and CI has no failing or pending checks (skipped jobs are fine), the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
 10. **Close**: report to the user what was done, the test results and what is still open.
 
 ## Change tracks

@@ -238,7 +238,7 @@ From research on 2026-12-23.
 - A supervisor/architect agent never writes code. It delegates to researcher, developer-1 to developer-4, tester and reviewer
 - Order: intake → research → design → user approval → build → test → review → fix loop (at most 2 rounds, then ask the user) → merge → close
 - Small track (docs, config or tooling, under ~200 lines): 1 developer, then one combined test-and-review pass by the reviewer. Normal track: build → tester → reviewer. Fix rounds cover only must-fix and should-fix findings, and nice-to-haves become GitHub issues labelled `backlog`
-- After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
+- Merging follows the merge rule under [Process](#process)
 - The supervisor stays on Opus at medium effort. Worker effort is low or medium only
 
 ## Claude tooling
@@ -277,7 +277,7 @@ As of 2026-12-23.
 | 0 | Brainstorm | Done |
 | 1 | Research | Done |
 | 2 | Design: architecture, repo layout, DBML, API/gRPC contract outline, cursor, error and rate-limit design, event schema, and S0–S11 work items, followed by user approval | Done: [design](../design/phase2-design.md) approved 2026-12-23 |
-| 3 | Build stages S0–S11 | In progress: S0 |
+| 3 | Build stages S0–S11 | In progress: S0 done (PRs #7, #10, #11 and #13, plus the issue #22 tidy PR). S1 Specs is next |
 
 | Stage | Content |
 |---|---|
