@@ -1,0 +1,143 @@
+// todo.db: schema source for internal/todo/store/migrations.
+// All IDs are UUIDv7 as text. All times are UTC in RFC 3339 format.
+// User IDs point into auth.db, so they have no reference here.
+// SQLite-only features that DBML can't express (partial and expression
+// indexes, DESC order) are written as index notes.
+
+Project todo {
+  database_type: 'SQLite'
+  Note: 'All tables are STRICT. Change this file and the migrations in the same PR.'
+}
+
+Table projects {
+  id text [pk, not null]
+  owner_id text [not null]
+  name text [not null]
+  description text [not null, default: '']
+  created_at text [not null]
+  updated_at text [not null]
+  deleted_at text [null]
+  deleted_by text [null]
+
+  checks {
+    `(deleted_at IS NULL) = (deleted_by IS NULL)` [name: 'ck_projects_deleted']
+  }
+
+  indexes {
+    (owner_id, deleted_at, id) [name: 'idx_projects_trash', note: 'partial: WHERE deleted_at IS NOT NULL']
+    deleted_at [name: 'idx_projects_purge', note: 'partial: WHERE deleted_at IS NOT NULL']
+  }
+}
+
+Table project_members {
+  project_id text [not null]
+  user_id text [not null]
+  role text [not null, check: `role IN ('owner', 'collaborator')`]
+  joined_at text [not null]
+
+  indexes {
+    (project_id, user_id) [pk]
+    (project_id, joined_at, user_id) [name: 'idx_project_members_list']
+    (user_id, project_id) [name: 'idx_project_members_user']
+  }
+}
+
+Table invitations {
+  id text [pk, not null]
+  project_id text [not null]
+  inviter_id text [not null]
+  invitee_id text [not null]
+  status text [not null, default: 'pending', check: `status IN ('pending', 'accepted', 'declined', 'cancelled', 'expired')`]
+  expires_at text [not null]
+  created_at text [not null]
+  responded_at text [null]
+
+  indexes {
+    (project_id, invitee_id) [unique, name: 'uq_invitations_pending', note: "partial: WHERE status = 'pending'"]
+    (project_id, created_at, id) [name: 'idx_invitations_project']
+    (invitee_id, created_at, id) [name: 'idx_invitations_invitee']
+    expires_at [name: 'idx_invitations_expiry', note: "partial: WHERE status = 'pending'"]
+  }
+}
+
+Table todos {
+  id text [pk, not null]
+  project_id text [not null]
+  title text [not null]
+  description text [not null, default: '']
+  status text [not null, default: 'pending', check: `status IN ('pending', 'in_progress', 'done')`]
+  priority integer [not null, default: 2, check: `priority IN (1, 2, 3)`, note: '1 low, 2 medium, 3 high']
+  due_date text [null]
+  assignee_id text [null]
+  creator_id text [not null]
+  position integer [not null, note: 'Gap of 1,024 within (project_id, status)']
+  version integer [not null, default: 1, note: 'Optimistic concurrency']
+  created_at text [not null]
+  updated_at text [not null]
+  deleted_at text [null]
+  deleted_by text [null]
+  trashed_with_project integer [not null, default: 0, check: `trashed_with_project IN (0, 1)`]
+
+  checks {
+    `(deleted_at IS NULL) = (deleted_by IS NULL)` [name: 'ck_todos_deleted']
+    `trashed_with_project = 0 OR deleted_at IS NOT NULL` [name: 'ck_todos_trashed_with_project']
+  }
+
+  indexes {
+    project_id [name: 'idx_todos_project_id', note: 'for the cascade from projects']
+    (project_id, status, position, id) [name: 'idx_todos_board', note: 'partial: WHERE deleted_at IS NULL']
+    (project_id, created_at, id) [name: 'idx_todos_created', note: 'partial: WHERE deleted_at IS NULL']
+    (project_id, `due_date IS NULL`, due_date, id) [name: 'idx_todos_due', note: 'partial: WHERE deleted_at IS NULL']
+    (project_id, deleted_at, id) [name: 'idx_todos_trash', note: 'partial: WHERE deleted_at IS NOT NULL']
+    deleted_at [name: 'idx_todos_purge', note: 'partial: WHERE deleted_at IS NOT NULL']
+  }
+}
+
+Table subtasks {
+  id text [pk, not null]
+  todo_id text [not null]
+  title text [not null]
+  done integer [not null, default: 0, check: `done IN (0, 1)`]
+  position integer [not null]
+  created_at text [not null]
+  updated_at text [not null]
+
+  indexes {
+    (todo_id, position, id) [name: 'idx_subtasks_list']
+  }
+}
+
+Table outbox {
+  seq integer [pk, increment, note: 'AUTOINCREMENT: never reused']
+  event_id text [not null, unique]
+  project_id text [not null, note: 'No reference: events outlive a purged project']
+  type text [not null]
+  payload text [not null, check: `json_valid(payload)`, note: 'JSON']
+  traceparent text [null]
+  created_at text [not null]
+  sent_at text [null]
+
+  indexes {
+    seq [name: 'idx_outbox_unsent', note: 'partial: WHERE sent_at IS NULL']
+    created_at [name: 'idx_outbox_created_at']
+  }
+}
+
+Table activity {
+  event_id text [pk, not null]
+  project_id text [not null, note: 'No reference: an event can arrive after the project is purged']
+  seq integer [not null]
+  type text [not null]
+  actor_id text [not null]
+  data text [not null, check: `json_valid(data)`, note: 'JSON']
+  occurred_at text [not null]
+
+  indexes {
+    (project_id, seq) [name: 'idx_activity_feed', note: 'order: project_id, seq DESC']
+  }
+}
+
+Ref: project_members.project_id > projects.id [delete: cascade]
+Ref: invitations.project_id > projects.id [delete: cascade]
+Ref: todos.project_id > projects.id [delete: cascade]
+Ref: subtasks.todo_id > todos.id [delete: cascade]
