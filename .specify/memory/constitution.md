@@ -39,7 +39,7 @@ Plans MUST follow the approved design in `docs/design/phase2-design.md` (includi
 
 Tests are required, not optional. This is a standing, explicit request for test tasks in every Spec Kit feature spec and `tasks.md`.
 
-- Every user story MUST have acceptance criteria and its own Gherkin `.feature` file.
+- Every user story MUST have acceptance criteria. Every end-user story MUST have its own Gherkin `.feature` file; developer-facing stories in spec work items MAY instead be checked by scripts and lint.
 - Changes to behavior MUST have unit tests.
 - Stores and caches MUST have integration tests against real SQLite and Valkey, not mocks.
 - E2e tests MUST use godog through `go test`, under `test/e2e/`, as black-box tests against running services.
@@ -85,5 +85,6 @@ Tests are required, not optional. This is a standing, explicit request for test 
 - Versions follow semantic versioning: major for removing or redefining a principle, minor for adding a principle or section, patch for clarifications.
 - Spec Kit event hooks MUST stay disabled.
 - Amendment 1.0.1 (2026-12-23): bound plans to the approved design, because the constitution referenced only the requirements. Impact: plans are checked against the design; no templates changed.
+- Amendment 2.0.0 (2026-12-23): only end-user stories need a Gherkin `.feature` file, because developer-facing stories in spec work items have no running behavior to test black-box. Impact: such stories may be checked by scripts and lint; end-user stories are unchanged; no templates changed.
 
-**Version**: 1.0.1 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-23
+**Version**: 2.0.0 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-23

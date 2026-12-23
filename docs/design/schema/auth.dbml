@@ -1,0 +1,39 @@
+// auth.db: schema source for internal/auth/store/migrations.
+// All IDs are UUIDv7 as text. All times are UTC in RFC 3339 format.
+// SQLite-only features that DBML can't express are written as notes.
+
+Project auth {
+  database_type: 'SQLite'
+  Note: 'All tables are STRICT. Change this file and the migrations in the same PR.'
+}
+
+Table users {
+  id text [pk, not null]
+  email text [not null, unique, note: 'COLLATE NOCASE (ASCII case only)']
+  username text [not null, unique, note: 'COLLATE NOCASE (ASCII case only)']
+  password_hash text [not null]
+  display_name text [not null, default: '']
+  created_at text [not null]
+  updated_at text [not null]
+}
+
+Table refresh_tokens {
+  id text [pk, not null]
+  user_id text [not null]
+  family_id text [not null]
+  token_hash text [not null, unique]
+  expires_at text [not null]
+  revoked_at text [null]
+  replaced_by text [null, note: 'ID of the token that rotation issued in its place']
+  created_at text [not null]
+
+  indexes {
+    user_id [name: 'idx_refresh_tokens_user_id']
+    family_id [name: 'idx_refresh_tokens_family_id']
+    expires_at [name: 'idx_refresh_tokens_expires_at']
+    replaced_by [name: 'idx_refresh_tokens_replaced_by']
+  }
+}
+
+Ref: refresh_tokens.user_id > users.id [delete: cascade]
+Ref: refresh_tokens.replaced_by > refresh_tokens.id [delete: set null]
