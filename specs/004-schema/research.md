@@ -4,7 +4,7 @@
 |---|---|---|
 | `STRICT` tables | Rejects wrong types, at no cost | Type affinity only |
 | `priority` is an integer (1 low, 2 medium, 3 high) | Sorts in the right order | Text, which sorts as high, low, medium |
-| `due_date` is nullable text | The design doesn't say date or date-time. Text holds either; S1-3 fixes the format | A `CHECK` on one format |
+| `due_date` is nullable text | It holds a UTC RFC 3339 date-time (design section 6) | A `CHECK` on one format |
 | Partial indexes for live, trashed, pending and unsent rows | Small indexes that match the queries | Full indexes with the flag as a column |
 | Extra full index `todos(project_id)` | Partial indexes can't serve the cascade from `projects` | Make one list index non-partial |
 | No foreign key from `outbox` or `activity` to `projects` | Events must survive a purge, and can arrive after it | `ON DELETE CASCADE`, which loses unsent events and makes late events fail |

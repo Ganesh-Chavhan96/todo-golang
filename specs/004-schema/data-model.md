@@ -48,7 +48,7 @@ The column definitions are in [auth.dbml](../../docs/design/schema/auth.dbml) an
 | Activity feed | `idx_activity_feed` |
 | Refresh token family; cleanup | `idx_refresh_tokens_family_id`; `idx_refresh_tokens_expires_at` |
 
-The filters `assignee`, `priority`, `overdue` and `q` are applied while scanning one project's index. A `priority` sort has no index; S1-3 decides whether it is offered.
+The filters `assignee`, `priority`, `overdue` and `q` are applied while scanning one project's index. A `priority` sort isn't offered, so it has no index.
 
 ## State
 

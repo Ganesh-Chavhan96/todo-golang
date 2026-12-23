@@ -1,6 +1,6 @@
 # Phase 2 design
 
-Approved: 2026-12-23. Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
 
 ## Contents
 
@@ -29,8 +29,11 @@ Tokens:
 | Item | Design |
 |---|---|
 | Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL |
+| Access token claims | `iss=todo-golang-auth`, `aud=todo-golang`, `sub` (user ID), `sid` (`family_id`), `jti`, `iat` and `exp` |
+| Key ID | `kid` is the RFC 7638 JWK thumbprint (base64url SHA-256) of the public key |
 | Refresh token | Lasts 7 days and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
-| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, with a TTL equal to the token's remaining life |
+| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL equal to the token's remaining life |
+| Password change | Revokes all other refresh token families of the user; the current session is kept |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
 
 ### Todo service
@@ -38,7 +41,7 @@ Tokens:
 - Public REST on `:8082`
 - Own database: `todo.db`
 - Verifies JWTs locally with the mounted auth public key, and checks revocation in Valkey only
-- Calls auth over gRPC for user lookups
+- Calls auth over gRPC for user lookups, with a 2 s deadline. A failed or timed-out call gets 503 `unavailable`. The service token is described in [grpc-auth.md](grpc-auth.md)
 - Runs 3 background loops in the same process, which keeps one writer per SQLite file:
   - Outbox relay
   - Activity feed consumer
@@ -72,8 +75,9 @@ Valkey holds 3 things:
 ### Edge and observability
 
 - Traefik routes as in the [requirements](../requirements/requirements-v1.md#routing-traefik)
-- Swagger UI is embedded in each service
+- Swagger UI is embedded in each service: auth serves it at `/docs/auth/` and todo at `/docs/todo/`. `/docs` redirects to `/docs/todo/`
 - OTel SDK → OTel Collector → Zipkin and Prometheus
+- HTTP metrics use the label `code` for the status code
 
 ## 2. Repo layout
 
@@ -82,7 +86,7 @@ The repo is one Go module.
 | Path | Content |
 |---|---|
 | `cmd/auth`, `cmd/todo` | Service entry points |
-| `internal/platform/` | Shared packages: `errors`, `config`, `log`, `otel`, `httpx`, `health`, `cursor`, `ratelimit`, `sqlitex`, `valkeyx`, `authn` and `sqsx`. `httpx` covers request ID, recovery, timeouts and the access log |
+| `internal/platform/` | Shared packages: `apperr`, `config`, `log`, `otel`, `httpx`, `health`, `cursor`, `ratelimit`, `sqlitex`, `valkeyx`, `authn` and `sqsx`. `httpx` covers request ID, recovery, timeouts and the access log |
 | `internal/auth/` | `transport/http`, `transport/grpc`, `endpoint`, `service`, `store` and `store/migrations` |
 | `internal/todo/` | `transport/http`, `endpoint`, `service`, `store`, `store/migrations`, `events`, `feed` and `purge`. `events` holds the outbox and relay, and `feed` holds the consumer |
 | `internal/gen/` | Generated code: oapi-codegen models and buf output |
@@ -118,17 +122,23 @@ All IDs are UUIDv7 stored as text. All times are UTC in RFC 3339 format. The DBM
 | Table | Columns | Constraints and notes |
 |---|---|---|
 | `projects` | `id`, `owner_id`, `name`, `description`, `created_at`, `updated_at`, `deleted_at`, `deleted_by` | |
-| `project_members` | `project_id`, `user_id`, `role` (`owner` or `collaborator`), `joined_at` | Primary key (`project_id`, `user_id`). "Shared" is derived from the existence of a collaborator row |
+| `project_members` | `project_id`, `user_id`, `role` (`owner` or `collaborator`), `joined_at` | Primary key (`project_id`, `user_id`). A project has exactly one `owner` row, enforced by a partial unique index. "Shared" is derived from the existence of a collaborator row |
 | `invitations` | `id`, `project_id`, `inviter_id`, `invitee_id`, `status` (`pending`, `accepted`, `declined`, `cancelled` or `expired`), `expires_at`, `created_at`, `responded_at` | Partial unique index on (`project_id`, `invitee_id`) `WHERE status='pending'` |
 | `todos` | `id`, `project_id`, `title`, `description`, `status`, `priority`, `due_date` (nullable), `assignee_id` (nullable), `creator_id`, `position`, `version`, `created_at`, `updated_at`, `deleted_at`, `deleted_by`, `trashed_with_project` | |
 | `subtasks` | `id`, `todo_id`, `title`, `done`, `position`, `created_at`, `updated_at` | |
 | `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at` | `seq` is autoincrement. `event_id` is unique |
 | `activity` | `event_id`, `project_id`, `seq`, `type`, `actor_id`, `data` (JSON), `occurred_at` | Primary key `event_id`. Index on (`project_id`, `seq` desc) |
 
+### Text fields
+
+- Project names, todo titles, subtask titles and `display_name` are trimmed first. The non-space character rule and the length limits apply to the trimmed value, which is what gets stored
+- If `display_name` is omitted at register, it's set to the username
+
 ### Ordering and concurrency
 
 - Positions are integers with a gap of 1,024
 - A move takes `before_id` or `after_id`. If there's no gap left, the column is renumbered in the same transaction
+- A todo restored from the trash goes to the end of its status column
 - Optimistic concurrency uses `todos.version`. A stale version gets 409 `conflict`
 
 ## 4. API outline
@@ -159,6 +169,8 @@ All errors use one JSON shape:
 {"error":{"code":"","message":"","request_id":"","details":[{"field":"","issue":""}]}}
 ```
 
+`details` is always an array: it's `[]` when empty, never `null`.
+
 | Code | Status | Notes |
 |---|---|---|
 | `validation_failed` | 400 | |
@@ -166,6 +178,7 @@ All errors use one JSON shape:
 | `forbidden` | 403 | Members who lack the role |
 | `not_found` | 404 | Also returned to non-members |
 | `conflict` | 409 | |
+| `payload_too_large` | 413 | The request body is over the limit in [Configuration](#configuration) |
 | `invalid_cursor` | 400 | |
 | `rate_limited` | 429 | |
 | `unavailable` | 503 | |
@@ -181,13 +194,19 @@ All errors use one JSON shape:
 
 ### Rate limits
 
-Rate limits use a token-bucket Lua script in Valkey. A limited request gets 429 with `Retry-After`, and responses include `RateLimit-*` headers. Limits are configurable.
+Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL_*` variables in [Configuration](#configuration).
+
+- A limited request gets 429 with `Retry-After`, which is at least 1 second (rounded up)
+- `RateLimit-*` headers are sent on every response the limiter evaluated, including errors. `RateLimit-Limit` is at least 1
+- For login, the headers report the bucket with the fewest remaining tokens
 
 | Limit | Key | Value |
 |---|---|---|
-| Login per account | `rl:login:acct:{identifier}` | 5 per minute |
+| Login per account | `rl:login:acct:{user_id}`, or `rl:login:acct:{sha256hex(lowercase(identifier))}` | 5 per minute |
 | Login per IP | `rl:login:ip:{ip}` | 20 per minute |
 | API per user | `rl:api:user:{uid}` | 20 per second, burst 40 |
+
+The per-account key uses `{user_id}` when the identifier resolves to a user, and the hash otherwise. An account then has one bucket whether the email or the username is used, and the per-account key holds no email or username.
 
 ### Fail policy
 
@@ -198,6 +217,34 @@ What happens when Valkey can't be used:
 | Revocation checks | Fail closed (503) |
 | Rate limits | Fail open, with a warning log and a metric |
 | Board cache | Bypassed |
+
+### Configuration
+
+Services are configured through environment variables. The standard `OTEL_*` SDK variables also apply.
+
+| Variable | Service | Default | Meaning |
+|---|---|---|---|
+| `ENV` | Both | `prod` | `dev` enables gRPC server reflection, which still needs the service token |
+| `HTTP_ADDR` | Both | auth `:8081`, todo `:8082` | REST listen address |
+| `GRPC_ADDR` | auth | `:9091` | gRPC listen address |
+| `DB_PATH` | Both | auth `/data/auth.db`, todo `/data/todo.db` | SQLite database file |
+| `VALKEY_ADDR` | Both | `valkey:6379` | Valkey address |
+| `LOG_LEVEL` | Both | `info` | Log level |
+| `LOG_FORMAT` | Both | `json` | `json` or `text` |
+| `SHUTDOWN_TIMEOUT` | Both | `15s` | Time limit for graceful shutdown |
+| `CURSOR_HMAC_KEYS` | todo | None (required) | `v1:<base64>,v0:<base64>`. The current key is first, and older keys only verify |
+| `JWT_PRIVATE_KEY_FILE` | auth | None | Ed25519 private key, PKCS#8 PEM |
+| `JWT_PUBLIC_KEY_FILE` | todo | None | Ed25519 public key, PKIX PEM |
+| `AUTH_GRPC_ADDR` | todo | `auth:9091` | Address of the auth gRPC server |
+| `INTERNAL_GRPC_TOKEN`, `INTERNAL_GRPC_TOKEN_PREVIOUS` | Both | None | Service token; see [grpc-auth.md](grpc-auth.md) |
+| `SQS_QUEUE_URL` | todo | None | URL of the events queue |
+| `AWS_ENDPOINT_URL_SQS` | todo | None | SQS endpoint |
+| `RL_LOGIN_ACCT_PER_MIN` | auth | 5 | Login attempts per minute per account |
+| `RL_LOGIN_IP_PER_MIN` | auth | 20 | Login attempts per minute per IP address |
+| `RL_API_USER_RPS` | Both | 20 | API requests per second per user |
+| `RL_API_USER_BURST` | Both | 40 | API burst per user |
+
+Request bodies are limited to 64 KiB. A larger body gets 413 `payload_too_large`.
 
 ### Events
 
@@ -233,7 +280,7 @@ Delivery:
 | Fail-open/closed policy | See [Fail policy](#fail-policy) |
 | Task runner | Taskfile (go-task v3) |
 | Can collaborators view the trash? | Yes, but they can't restore or permanently delete |
-| What does a password change revoke? | All other refresh-token families of the user; the current session is kept. Access tokens carry a `sid` (`family_id`) claim |
+| What does a password change revoke? | See [Auth service](#auth-service) |
 | What happens to the todos of a removed or departed member? | Their todos in that project, including trashed ones, are unassigned, with one `TodoAssigned` each, and the version is bumped |
 | What happens to pending invitations when a project is trashed? | They're cancelled, with one `InviteCancelled` each. Restoring the project doesn't revive them |
 | What bumps a todo's version? | A move does; neighbor renumbering and subtask changes don't. A move takes no version, and `PATCH` can't change the status |
@@ -241,6 +288,10 @@ Delivery:
 | What is `due_date`? | A nullable UTC RFC 3339 date-time. A todo is overdue when `due_date` has passed and its status isn't `done` |
 | Go module path | `github.com/Ganesh-Chavhan96/todo-golang` |
 | Do developer-facing stories need Gherkin? | No, they may be checked by scripts and lint instead (constitution 2.0.0) |
+| Where does a todo restored from the trash go? | To the end of its status column, at position column maximum + 1,024 |
+| Does gRPC server reflection need the service token? | Yes. Reflection is on only with `ENV=dev`, and it also requires the `INTERNAL_GRPC_TOKEN` bearer token, with no bypass |
+| Are name fields validated before or after trimming? | After. Project names, todo titles, subtask titles and `display_name` are trimmed first, the non-space rule and minimum and maximum lengths are checked on the trimmed value, and that value is stored |
+| What does the todo API return when its gRPC call to auth fails? | 503 `unavailable`, including when the call exceeds the 2 s deadline |
 
 ## 7. Queue emulator
 
@@ -262,11 +313,11 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 | S1-2 | `auth.yaml`, proto and buf |
 | S1-3 | `todo.yaml` |
 | S1-4 | DBML and migrations |
-| S2-1 | `go.mod` and platform `errors`, `config`, `log` and `sqlitex` |
+| S2-1 | `go.mod` and platform `apperr`, `config`, `log`, `sqlitex` and `valkeyx` |
 | S2-2 | `cursor` and `ratelimit` |
-| S2-3 | `otel`, `httpx`, `health`, `authn` and `valkeyx` |
+| S2-3 | `otel`, `httpx`, `health` and `authn` |
 | S2-4 | Docker Compose and Taskfile |
-| S2-5 | go-kit with grpc 1.86 spike, and the SQS smoke test against ElasticMQ |
+| S2-5 | go-kit with grpc 1.86 spike, `sqsx` and the SQS smoke test against ElasticMQ |
 | S3-1 | Auth store |
 | S3-2 | Auth service layer |
 | S3-3 | Auth REST, gRPC and Swagger UI |
@@ -290,5 +341,13 @@ Order:
 
 - The S1 items run in parallel
 - S2-1 goes first. S2-2, S2-3 and S2-4 then run in parallel, followed by S2-5
+
+Go tests are split by build tag:
+
+| Build tag | Tests |
+|---|---|
+| None | Unit tests |
+| `integration` | Tests that need Valkey or ElasticMQ. CI provides both as service containers |
+| `e2e` | godog black-box tests, run only from S8 |
 
 Each stage has an acceptance check from the approved plan, for example: lint passes, migrations apply, Gherkin passes, cursor tests show no duplicate or skipped records, and the load test runs at least 1,000,000 requests.

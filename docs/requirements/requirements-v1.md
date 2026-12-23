@@ -151,7 +151,9 @@ Pagination is cursor-based on every list: projects, board columns, trash and inv
 |---|---|
 | `/api/v1/auth/*` | auth |
 | `/api/v1/*` | todo |
-| `/docs` | Swagger UI |
+| `/docs/auth/*` | auth (Swagger UI) |
+| `/docs/todo/*` | todo (Swagger UI) |
+| `/docs` | Redirect to `/docs/todo/` |
 | `/` | frontend |
 
 ## Quality items from the training document
