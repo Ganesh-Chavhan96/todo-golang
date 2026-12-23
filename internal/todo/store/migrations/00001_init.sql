@@ -15,8 +15,7 @@ CREATE TABLE projects (
     CONSTRAINT ck_projects_deleted CHECK ((deleted_at IS NULL) = (deleted_by IS NULL))
 ) STRICT;
 
-CREATE INDEX idx_projects_trash ON projects (owner_id, deleted_at, id) WHERE deleted_at IS NOT NULL;
-CREATE INDEX idx_projects_purge ON projects (deleted_at) WHERE deleted_at IS NOT NULL;
+CREATE INDEX idx_projects_trash ON projects (deleted_at, id) WHERE deleted_at IS NOT NULL;
 
 CREATE TABLE project_members (
     project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -70,6 +69,7 @@ CREATE TABLE todos (
 
 CREATE INDEX idx_todos_project_id ON todos (project_id);
 CREATE INDEX idx_todos_board ON todos (project_id, status, position, id) WHERE deleted_at IS NULL;
+CREATE INDEX idx_todos_position ON todos (project_id, position, id) WHERE deleted_at IS NULL;
 CREATE INDEX idx_todos_created ON todos (project_id, created_at, id) WHERE deleted_at IS NULL;
 CREATE INDEX idx_todos_due ON todos (project_id, (due_date IS NULL), due_date, id) WHERE deleted_at IS NULL;
 CREATE INDEX idx_todos_trash ON todos (project_id, deleted_at, id) WHERE deleted_at IS NOT NULL;

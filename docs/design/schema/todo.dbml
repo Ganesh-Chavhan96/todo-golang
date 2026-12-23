@@ -24,8 +24,7 @@ Table projects {
   }
 
   indexes {
-    (owner_id, deleted_at, id) [name: 'idx_projects_trash', note: 'partial: WHERE deleted_at IS NOT NULL']
-    deleted_at [name: 'idx_projects_purge', note: 'partial: WHERE deleted_at IS NOT NULL']
+    (deleted_at, id) [name: 'idx_projects_trash', note: 'partial: WHERE deleted_at IS NOT NULL']
   }
 }
 
@@ -86,6 +85,7 @@ Table todos {
   indexes {
     project_id [name: 'idx_todos_project_id', note: 'for the cascade from projects']
     (project_id, status, position, id) [name: 'idx_todos_board', note: 'partial: WHERE deleted_at IS NULL']
+    (project_id, position, id) [name: 'idx_todos_position', note: 'partial: WHERE deleted_at IS NULL']
     (project_id, created_at, id) [name: 'idx_todos_created', note: 'partial: WHERE deleted_at IS NULL']
     (project_id, `due_date IS NULL`, due_date, id) [name: 'idx_todos_due', note: 'partial: WHERE deleted_at IS NULL']
     (project_id, deleted_at, id) [name: 'idx_todos_trash', note: 'partial: WHERE deleted_at IS NOT NULL']

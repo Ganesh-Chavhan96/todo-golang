@@ -149,9 +149,10 @@ PLANS = {
          "SELECT p.* FROM project_members m JOIN projects p ON p.id=m.project_id "
          "WHERE m.user_id=? AND p.deleted_at IS NULL AND m.project_id>? ORDER BY m.project_id LIMIT 26"),
         ("trashed projects", "idx_projects_trash", True,
-         "SELECT * FROM projects WHERE owner_id=? AND deleted_at IS NOT NULL AND (deleted_at,id)<(?,?) "
-         "ORDER BY deleted_at DESC, id DESC LIMIT 26"),
-        ("project purge", "idx_projects_purge", False,
+         "SELECT p.* FROM projects p WHERE p.deleted_at IS NOT NULL AND (p.deleted_at,p.id)<(?,?) "
+         "AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.user_id=?) "
+         "ORDER BY p.deleted_at DESC, p.id DESC LIMIT 26"),
+        ("project purge", "idx_projects_trash", False,
          "SELECT id FROM projects WHERE deleted_at IS NOT NULL AND deleted_at<?"),
         ("members", "idx_project_members_list", True,
          "SELECT * FROM project_members WHERE project_id=? AND (joined_at,user_id)>(?,?) "
@@ -166,6 +167,9 @@ PLANS = {
          "UPDATE invitations SET status='expired' WHERE status='pending' AND expires_at<?"),
         ("board column", "idx_todos_board", True,
          "SELECT * FROM todos WHERE project_id=? AND status=? AND deleted_at IS NULL AND (position,id)>(?,?) "
+         "ORDER BY position, id LIMIT 26"),
+        ("board, default sort", "idx_todos_position", True,
+         "SELECT * FROM todos WHERE project_id=? AND deleted_at IS NULL AND (position,id)>(?,?) "
          "ORDER BY position, id LIMIT 26"),
         ("todos by creation", "idx_todos_created", True,
          "SELECT * FROM todos WHERE project_id=? AND deleted_at IS NULL AND (created_at,id)>(?,?) "

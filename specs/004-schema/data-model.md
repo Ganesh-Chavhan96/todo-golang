@@ -36,13 +36,13 @@ The column definitions are in [auth.dbml](../../docs/design/schema/auth.dbml) an
 | Query | Index |
 |---|---|
 | Projects of a user, ordered by project ID (UUIDv7, so by creation) | `idx_project_members_user` |
-| Trashed projects of an owner | `idx_projects_trash` |
+| Trashed projects visible to a member | `idx_projects_trash` |
 | Members | `idx_project_members_list` |
 | Invitations of a project; inbox | `idx_invitations_project`; `idx_invitations_invitee` |
 | Invitation expiry | `idx_invitations_expiry` |
-| Board column; todos by creation; by due date | `idx_todos_board`; `idx_todos_created`; `idx_todos_due` |
+| Board column; todos by position (default sort, no status filter); by creation; by due date | `idx_todos_board`; `idx_todos_position`; `idx_todos_created`; `idx_todos_due` |
 | Trashed todos of a project | `idx_todos_trash` |
-| Trash purge | `idx_todos_purge`, `idx_projects_purge` |
+| Trash purge | `idx_todos_purge`, `idx_projects_trash` |
 | Subtasks and their progress | `idx_subtasks_list` |
 | Unsent events; 7-day retention | `idx_outbox_unsent`; `idx_outbox_created_at` |
 | Activity feed | `idx_activity_feed` |
