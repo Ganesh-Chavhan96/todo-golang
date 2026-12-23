@@ -8,12 +8,13 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 ## Current phase and status
 
-- Phase 0 (brainstorm), Phase 1 (research) and early S0 tooling: done
+- Phase 0 (brainstorm) and Phase 1 (research): done
 - Phase 2 (design): **approved** 2026-12-23. See `docs/design/phase2-design.md`
-- Phase 3 (build): stage S0 in progress
+- Phase 3 (build): stage S0 is complete once the S0-5 PR (move the handover into `.claude/` and tidy docs, issue #12) merges
   - S0-1: done. Repo https://github.com/Ganesh-Chavhan96/todo-golang (private, squash-only), 18 labels, 12 milestones, backlog issues #1–#5
-  - S0-2 (Spec Kit and constitution), S0-3 (CI, golangci-lint and go-task) and S0-4 (design docs): in progress as PRs
-- Nice-to-haves are GitHub issues #1–#5, also listed in `docs/backlog.md`
+  - S0-2 (Spec Kit and constitution), S0-3 (CI, golangci-lint and go-task) and S0-4 (design docs): done. PRs #7, #10 and #11 are merged
+- Nice-to-haves are GitHub issues labelled `backlog`
+- `docs/` holds only project material. Agent workflow files live under `.claude/`
 
 ## Key decisions
 
@@ -35,15 +36,15 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 - Spec-driven development with GitHub Spec Kit 1.5.1. OpenAPI 3.0.3 first, buf for proto, godog for Gherkin e2e, k6 for load (at least 1,000,000 requests)
 - OTel → Collector → Zipkin and Prometheus. Docker Compose for dev, k3d for deployment
 - Private monorepo `todo-golang` under `Ganesh-Chavhan96`, one branch per issue, worktrees for parallel developers, squash merge with a conventional-commit title
-- The supervisor decides each merge after CI passes and the reviewer approves; a worker runs the merge command
 - The supervisor never writes code. It delegates to researcher, developer-1 to developer-4, tester and reviewer. A developer runs the `/speckit-*` steps. Fix loop: at most 2 rounds, then ask the user
 
 ## Working rules (approved)
 
+- **Merge rule:** After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
 - The supervisor stays on Opus at medium effort. Worker effort is low or medium only
 - Small track (docs, config or tooling, under ~200 lines): 1 developer, then one combined test-and-review pass by the reviewer
 - Normal track: build → tester → reviewer
-- Fix rounds cover only must-fix and should-fix findings. Nice-to-haves go to `docs/backlog.md` (GitHub issues labelled `backlog`)
+- Fix rounds cover only must-fix and should-fix findings. Nice-to-haves become GitHub issues labelled `backlog`
 - Work in vertical slices, keep briefs and reports compact, and research only new unknowns
 - Session hygiene: update this file at every milestone and at the 70% warning. The user runs `/clear` at stage boundaries, then says "continue from the handover"
 
@@ -60,18 +61,22 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 ## Next steps
 
-1. Finish S0: reviewer pass on the S0-2, S0-3 and S0-4 PRs, then merges
-2. S1 specs, in parallel: S1-1 stories and Gherkin, S1-2 `auth.yaml`, proto and buf, S1-3 `todo.yaml`, S1-4 DBML and migrations
+1. S1 specs, 4 items in parallel:
+   - S1-1: stories and Gherkin
+   - S1-2: `auth.yaml` and proto (with buf)
+   - S1-3: `todo.yaml`
+   - S1-4: DBML and migrations
 
 Build stages after that: S2 platform, S3 auth, S4 projects and invitations, S5 board, S6 events and hardening, S7 frontend, S8 e2e and concurrency, S9 k3d, S10 load test, S11 design note and demo.
 
 ## Environment status (2026-12-23)
 
-- Installed: Go 1.27.1 (CGO disabled, no gcc), Node 26 with npm 11, Python 3.15 (may be the Windows Store alias), git 2.56, gh 2.108 (logged in as `Ganesh-Chavhan96`, `repo` and `workflow` scopes; restart VS Code so `gh` is on PATH), Docker Engine 29.10 (Docker Desktop 4.103; running, 15 GiB and 14 CPUs), Compose v5.8, kubectl 1.36, k6 2.4, Claude Code CLI
+- Installed: Go 1.27.1 (CGO disabled, no gcc), Node 26 with npm 11, Python 3.15 (may be the Windows Store alias), git 2.56, gh 2.108 (logged in as `Ganesh-Chavhan96`, `repo` and `workflow` scopes; restart VS Code so `gh` is on PATH), Docker Engine 29.10 (Docker Desktop 4.103; running, 15 GiB and 14 CPUs), Compose v5.8, kubectl 1.36, k6 2.4, golangci-lint 2.16.0, go-task 3.55.0, Claude Code CLI
 - Verified: uv 0.14.0, PowerShell 7.7.1, k3d 5.9.0, buf 1.76.0, git `user.name` and `user.email` set
-- **Being installed by S0-3:** golangci-lint and go-task
 - Race tests run in CI or Linux containers
 
 ## Detail
 
-Read `docs/requirements/requirements-v1.md` for full requirements, stack versions and process, and `docs/design/phase2-design.md` for the design. History: `docs/handover/history/2026-12-23-planning.md`.
+Read `docs/requirements/requirements-v1.md` for full requirements, stack versions and process, and `docs/design/phase2-design.md` for the design. History: `.claude/handover/history/2026-12-23-planning.md`.
+
+Restart instruction: "continue from the handover".

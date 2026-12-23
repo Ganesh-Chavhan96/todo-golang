@@ -37,7 +37,7 @@ function run(input) {
   return JSON.stringify({
     hookSpecificOutput: {
       hookEventName: input.hook_event_name || 'UserPromptSubmit',
-      additionalContext: `Context is at ${Math.floor(used)}%. Before continuing, update docs/handover/CURRENT.md (delegate to a developer) with current status, decisions and next steps.`,
+      additionalContext: `Context is at ${Math.floor(used)}%. Before continuing, update .claude/handover/CURRENT.md (delegate to a developer) with current status, decisions and next steps.`,
     },
   });
 }

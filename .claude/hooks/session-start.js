@@ -5,7 +5,7 @@ const path = require('path');
 const { rootPath, stateDir, agentsDir, readInput } = require('./lib.js');
 const { reset } = require('./track-agents.js');
 
-const HANDOVER = 'docs/handover/CURRENT.md';
+const HANDOVER = '.claude/handover/CURRENT.md';
 const MAX_CHARS = 9800;
 const TRUNCATED = `\n[truncated, read ${HANDOVER}]`;
 const PRUNE_MS = 3 * 24 * 60 * 60 * 1000;
