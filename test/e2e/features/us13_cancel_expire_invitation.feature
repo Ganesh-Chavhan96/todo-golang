@@ -12,7 +12,7 @@ Feature: Cancel and expire invitations
     And "bob" has a pending invitation to project "Launch"
 
   @AC-13.1
-  Scenario: The owner sees pending invitations
+  Scenario: The owner sees the invitations of a project
     When "alice" requests the invitations of project "Launch"
     Then the request succeeds
     And the list contains exactly "bob"
@@ -22,7 +22,7 @@ Feature: Cancel and expire invitations
     When "alice" cancels the invitation for "bob" to project "Launch"
     Then the request succeeds
     When "bob" accepts the invitation to project "Launch"
-    Then the request is rejected
+    Then the request fails with status 409 and error code "conflict"
     And "bob" is not a member of project "Launch"
 
   @AC-13.3 @time-control
@@ -30,7 +30,7 @@ Feature: Cancel and expire invitations
     Given 8 days have passed
     When "bob" logs in
     And "bob" accepts the invitation to project "Launch"
-    Then the request is rejected
+    Then the request fails with status 409 and error code "conflict"
     And "bob" is not a member of project "Launch"
 
   @AC-13.4
@@ -47,3 +47,9 @@ Feature: Cancel and expire invitations
     When "alice" requests the next page
     Then the page contains 1 items
     And no item appears on more than one page
+
+  @AC-13.6
+  Scenario: A collaborator can't list invitations
+    Given "carol" is a collaborator on project "Launch"
+    When "carol" requests the invitations of project "Launch"
+    Then the request fails with status 403 and error code "forbidden"

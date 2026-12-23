@@ -25,3 +25,14 @@ Feature: Delete a project
     Given "bob" is a collaborator on project "Launch"
     When "bob" deletes project "Launch"
     Then the request fails with status 403 and error code "forbidden"
+
+  @AC-09.3
+  Scenario: Deleting a project cancels its pending invitations for good
+    Given "bob" is logged in
+    And "bob" has a pending invitation to project "Launch"
+    When "alice" deletes project "Launch"
+    And "alice" restores project "Launch"
+    Then the request succeeds
+    When "bob" accepts the invitation to project "Launch"
+    Then the request fails with status 409 and error code "conflict"
+    And "bob" is not a member of project "Launch"

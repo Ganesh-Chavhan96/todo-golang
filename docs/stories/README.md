@@ -14,21 +14,21 @@ Stories, acceptance criteria and Gherkin features for Todo-Golang. The [approved
 | US-03 | Refresh a session | AC-03.1 to 4 | [us03_refresh_session.feature](../../test/e2e/features/us03_refresh_session.feature) | 4 |
 | US-04 | Log out | AC-04.1 to 3 | [us04_logout.feature](../../test/e2e/features/us04_logout.feature) | 3 |
 | US-05 | View and update my profile | AC-05.1 to 2 | [us05_profile.feature](../../test/e2e/features/us05_profile.feature) | 2 |
-| US-06 | Change my password | AC-06.1 to 2 | [us06_change_password.feature](../../test/e2e/features/us06_change_password.feature) | 2 |
+| US-06 | Change my password | AC-06.1 to 3 | [us06_change_password.feature](../../test/e2e/features/us06_change_password.feature) | 3 |
 | US-07 | Create and view projects | AC-07.1 to 4 | [us07_projects.feature](../../test/e2e/features/us07_projects.feature) | 4 |
 | US-08 | Rename and describe a project | AC-08.1 to 2 | [us08_update_project.feature](../../test/e2e/features/us08_update_project.feature) | 2 |
-| US-09 | Delete a project | AC-09.1 to 2 | [us09_delete_project.feature](../../test/e2e/features/us09_delete_project.feature) | 2 |
+| US-09 | Delete a project | AC-09.1 to 3 | [us09_delete_project.feature](../../test/e2e/features/us09_delete_project.feature) | 3 |
 | US-10 | Keep projects hidden from non-members | AC-10.1 to 4 | [us10_access_control.feature](../../test/e2e/features/us10_access_control.feature) | 4 |
 | US-11 | Invite a collaborator | AC-11.1 to 6 | [us11_send_invitation.feature](../../test/e2e/features/us11_send_invitation.feature) | 6 |
 | US-12 | Respond to invitations | AC-12.1 to 6 | [us12_respond_invitation.feature](../../test/e2e/features/us12_respond_invitation.feature) | 6 |
-| US-13 | Cancel and expire invitations | AC-13.1 to 5 | [us13_cancel_expire_invitation.feature](../../test/e2e/features/us13_cancel_expire_invitation.feature) | 5 |
-| US-14 | List and remove members | AC-14.1 to 4 | [us14_manage_members.feature](../../test/e2e/features/us14_manage_members.feature) | 4 |
-| US-15 | Leave a project | AC-15.1 to 2 | [us15_leave_project.feature](../../test/e2e/features/us15_leave_project.feature) | 2 |
+| US-13 | Cancel and expire invitations | AC-13.1 to 6 | [us13_cancel_expire_invitation.feature](../../test/e2e/features/us13_cancel_expire_invitation.feature) | 6 |
+| US-14 | List and remove members | AC-14.1 to 7 | [us14_manage_members.feature](../../test/e2e/features/us14_manage_members.feature) | 7 |
+| US-15 | Leave a project | AC-15.1 to 3 | [us15_leave_project.feature](../../test/e2e/features/us15_leave_project.feature) | 3 |
 | US-16 | Create and view todos | AC-16.1 to 4 | [us16_create_todo.feature](../../test/e2e/features/us16_create_todo.feature) | 4 |
 | US-17 | Edit a todo safely | AC-17.1 to 4 | [us17_edit_todo.feature](../../test/e2e/features/us17_edit_todo.feature) | 4 |
-| US-18 | Move and reorder todos | AC-18.1 to 5 | [us18_move_todo.feature](../../test/e2e/features/us18_move_todo.feature) | 5 |
+| US-18 | Move and reorder todos | AC-18.1 to 6 | [us18_move_todo.feature](../../test/e2e/features/us18_move_todo.feature) | 6 |
 | US-19 | Find todos | AC-19.1 to 7 | [us19_find_todos.feature](../../test/e2e/features/us19_find_todos.feature) | 7 |
-| US-20 | Break a todo into subtasks | AC-20.1 to 7 | [us20_subtasks.feature](../../test/e2e/features/us20_subtasks.feature) | 7 |
+| US-20 | Break a todo into subtasks | AC-20.1 to 8 | [us20_subtasks.feature](../../test/e2e/features/us20_subtasks.feature) | 8 |
 | US-21 | Delete a todo to trash and view the trash | AC-21.1 to 3 | [us21_trash_todo.feature](../../test/e2e/features/us21_trash_todo.feature) | 3 |
 | US-22 | Restore or permanently delete a todo | AC-22.1 to 4 | [us22_restore_todo.feature](../../test/e2e/features/us22_restore_todo.feature) | 4 |
 | US-23 | Restore or permanently delete a project | AC-23.1 to 5 | [us23_project_trash.feature](../../test/e2e/features/us23_project_trash.feature) | 5 |
@@ -68,8 +68,10 @@ Conventions:
 - A registered user `"alice"` has email `alice@example.com`, username `alice` and password `alice-Passw0rd!`
 - Projects, todos and subtasks are referred to by their quoted name. The steps map names to IDs
 - `{name}` inside a query string stands for that user's ID
-- "The request" means the latest one. "Succeeds" is any 2xx status, and "is rejected" is any 4xx status
+- "The request" means the latest one. "Succeeds" is any 2xx status
 - Lists of names are comma separated
+- An empty table cell means an empty value. For `assignee` in `the todo has:`, it means unassigned
+- A due date is a UTC RFC 3339 date-time
 - Time passing also expires access tokens, so log in again afterwards
 
 In the table, `<x>` is a parameter. A step ending in `with:` or `:` takes a data table.
@@ -176,7 +178,6 @@ In the table, `<x>` is a parameter. A step ending in `with:` or `:` takes a data
 | Then | `the request succeeds` |
 | Then | `every request succeeds` |
 | Then | `exactly one request succeeds` |
-| Then | `the request is rejected` |
 | Then | `the request fails with status <n> and error code "<code>"` |
 | Then | `exactly one request fails with status <n> and error code "<code>"` |
 | Then | `at least one response fails with status <n> and error code "<code>"` |
@@ -224,34 +225,34 @@ In the table, `<x>` is a parameter. A step ending in `with:` or `:` takes a data
 | Then | `the response has a "<text>" header` |
 | Then | `the response has "<text>" headers` |
 
-## Assumptions
+## Behavior beyond the design
 
-The design doesn't state these. The features rely on them, so the OpenAPI specs (S1-2 and S1-3) need to match or these need to change.
+The design doesn't state these. The features rely on them, and they match the REST contracts, `api/openapi/auth.yaml` (S1-2) and `api/openapi/todo.yaml` (S1-3), or a decision made during review.
 
-| Assumption | Used by |
+| Behavior | Used by |
 |---|---|
 | A duplicate email or username is 409 `conflict` | AC-01.2 |
 | Bad credentials, and a used, expired or revoked token, are 401 `unauthenticated` | US-02 to US-04 |
-| Login accepts an email or a username, as the `{identifier}` rate-limit key suggests | AC-02.1 |
+| Login accepts an email or a username | AC-02.1 |
+| A wrong current password is 400 `validation_failed` on `current_password` | AC-06.2 |
+| A password change revokes the user's other refresh token families, and the current session keeps working | AC-06.3 |
+| Deleting a project cancels its pending invitations, and restoring it doesn't revive them | AC-09.3 |
 | A non-member assignee is 400 `validation_failed` | AC-16.4, AC-17.4 |
+| An unregistered invitee is 400 `validation_failed` | AC-11.2 |
 | Inviting an existing member is 409 `conflict` | AC-11.4 |
 | Answering someone else's invitation is 404 `not_found` | AC-12.4 |
-| The owner can't leave their own project | AC-15.2 |
-| A limit above 100 never returns more than 100 items, whether it's capped or rejected | AC-19.4 |
+| Accepting or declining a cancelled or expired invitation is 409 `conflict` | AC-13.2, AC-13.3 |
+| Invitation lists hold every status, newest first | AC-12.1, AC-13.1 |
+| Collaborators can list members. Listing a project's invitations is owner only | AC-13.6, AC-14.6 |
+| A removed or departed member's todos in the project are unassigned, and each version increases | AC-14.5, AC-15.3 |
+| The owner can't be removed or leave: 409 `conflict` | AC-14.7, AC-15.2 |
+| A collaborator sees a deleted project in the project trash | US-23 |
+| A move takes no version but increases it. Subtask changes don't | AC-18.6, AC-20.8 |
+| A due date is a UTC date-time or null. Overdue means it has passed and the status isn't `done` | AC-16.2, AC-19.1 |
+| No page has more than 100 items | AC-19.4 |
 | The activity feed is newest first | AC-25.1 |
 | `before_id` means "place before that todo", and `after_id` "place after it" | AC-18.2, AC-18.3, AC-20.4 |
 | A new todo defaults to `pending` | AC-16.1 |
 | Member and subtask lists take `limit` and `cursor` ([issue #21](https://github.com/Ganesh-Chavhan96/todo-golang/issues/21)) | AC-14.4, AC-20.7 |
 
-## Open questions
-
-No scenario asserts an answer to these.
-
-1. What status and code does a wrong current password get on a password change?
-2. Does a password change revoke the user's other sessions?
-3. What status and code do an unregistered invitee, and accepting a cancelled or expired invitation, get?
-4. Can a collaborator list members or the project's invitations? The member management screen is owner only, but collaborators can assign todos to members
-5. What happens to a todo's assignee when that member leaves or is removed?
-6. Can a collaborator see a deleted project in the project trash?
-7. Does a move take the todo's `version`?
-8. What are the length limits for names, titles, descriptions and passwords?
+Length limits for names, titles, descriptions and passwords are defined in `auth.yaml` and `todo.yaml`.

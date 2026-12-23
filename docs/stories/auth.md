@@ -49,4 +49,5 @@ As a logged-in user, I want to view and update my profile, so that other members
 As a logged-in user, I want to change my password, so that I can keep my account safe.
 
 - AC-06.1: With the correct current password, the new password works and the old one doesn't
-- AC-06.2: With a wrong current password, the request is rejected and the password is unchanged
+- AC-06.2: A wrong current password gets 400 `validation_failed` on `current_password`, and the password is unchanged
+- AC-06.3: A password change revokes my other refresh token families. The current session keeps working

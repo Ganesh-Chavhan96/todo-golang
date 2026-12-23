@@ -9,7 +9,7 @@ Owners and collaborators have the same rights on todos and subtasks.
 As a project member, I want to add todos to the board, so that the team can track work.
 
 - AC-16.1: Owners and collaborators can create todos. A new todo defaults to `pending` and records its creator
-- AC-16.2: Title, description, status, priority (`low`, `medium` or `high`), due date and assignee are stored and returned
+- AC-16.2: Title, description, status, priority (`low`, `medium` or `high`), due date (a UTC RFC 3339 date-time, or none) and assignee are stored and returned
 - AC-16.3: An empty title, unknown status or unknown priority gets 400 `validation_failed`
 - AC-16.4: An assignee who isn't a member gets 400 `validation_failed`
 
@@ -31,12 +31,13 @@ As a project member, I want to move todos between and within columns, so that th
 - AC-18.3: `after_id` places a todo immediately after another, also across columns
 - AC-18.4: Order stays correct after many moves into the same gap (renumbering)
 - AC-18.5: An unknown status gets 400 `validation_failed`
+- AC-18.6: A move increases the version, so an edit with the earlier version gets 409 `conflict`
 
 ## US-19: Find todos
 
 As a project member, I want to filter, search, sort and page through todos, so that I can find what matters.
 
-- AC-19.1: Filter by status, priority, assignee or overdue, and search by title
+- AC-19.1: Filter by status, priority, assignee or overdue, and search by title. Overdue means the due date has passed and the status isn't `done`
 - AC-19.2: Sorting by due date puts todos without one last
 - AC-19.3: Reading every page returns each todo exactly once
 - AC-19.4: No page has more than 100 items
@@ -55,3 +56,4 @@ As a project member, I want an ordered checklist on each todo, so that I can tra
 - AC-20.5: Deleting a subtask is permanent and doesn't use the trash
 - AC-20.6: An empty title gets 400 `validation_failed`
 - AC-20.7: The subtask list is cursor-paginated
+- AC-20.8: Changing subtasks doesn't change the todo's version

@@ -24,7 +24,7 @@ Feature: Invite a collaborator
   @AC-11.2
   Scenario: Only registered users can be invited
     When "alice" invites "nobody@example.com" to project "Launch"
-    Then the request is rejected
+    Then the request fails with status 400 and error code "validation_failed"
 
   @AC-11.3
   Scenario: A second pending invitation is a conflict

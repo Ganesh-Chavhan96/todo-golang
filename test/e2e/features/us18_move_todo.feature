@@ -49,3 +49,11 @@ Feature: Move and reorder todos on the board
   Scenario: A column can't be invented
     When "alice" moves todo "A" to "blocked"
     Then the request fails with status 400 and error code "validation_failed"
+
+  @AC-18.6
+  Scenario: A move makes an earlier version stale
+    Given "alice" has read todo "A"
+    And "bob" has moved todo "A" to "done"
+    When "alice" updates the todo with the version they read
+    Then the request fails with status 409 and error code "conflict"
+    And todo "A" has status "done"

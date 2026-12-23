@@ -68,7 +68,7 @@ An owner shares a project, and collaborators join or leave. Covers US-11 to US-1
 **Acceptance scenarios**:
 
 1. **Given** a pending invitation, **when** the invitee accepts, **then** they become a collaborator
-2. **Given** an invitation older than 7 days, **when** the invitee accepts, **then** it's rejected
+2. **Given** an invitation older than 7 days, **when** the invitee accepts, **then** they get a conflict
 
 ---
 
@@ -107,7 +107,7 @@ Members follow changes, and the service limits abuse and fails safely. Covers US
 - Expired, cancelled and duplicate invitations
 - A tampered cursor, or one used with a different filter or sort
 - Todos trashed before their project was trashed
-- Undecided cases are listed as [open questions](../../docs/stories/README.md#open-questions)
+- Password changes, departing members and trashed projects with pending invitations
 
 ## Requirements
 
@@ -119,7 +119,7 @@ Members follow changes, and the service limits abuse and fails safely. Covers US
 - **FR-004**: Scenarios MUST encode the role rules: non-members get "not found", and collaborators get "forbidden" on owner-only actions
 - **FR-005**: Error scenarios MUST check the stable error code, not the message
 - **FR-006**: Every step MUST match a phrase in the step glossary
-- **FR-007**: Behavior that the design doesn't state MUST be recorded as an assumption or an open question
+- **FR-007**: Behavior that the design doesn't state MUST be recorded in the stories README
 
 ### Key entities
 
@@ -137,4 +137,4 @@ Members follow changes, and the service limits abuse and fails safely. Covers US
 
 - The requirements and design are agreed, so no clarification round was needed
 - Running the scenarios is out of scope. Step definitions come with the services and S8
-- The behavioral assumptions are in [docs/stories](../../docs/stories/README.md#assumptions)
+- Behavior beyond the design is listed in [docs/stories](../../docs/stories/README.md#behavior-beyond-the-design)

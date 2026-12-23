@@ -36,3 +36,28 @@ Feature: List and remove members
     When "alice" requests the next page
     Then the page contains 1 items
     And no item appears on more than one page
+
+  @AC-14.5
+  Scenario: Removing a collaborator unassigns their todos
+    Given project "Launch" has the following todos:
+      | title    | status  | assignee |
+      | Learn Go | pending | bob      |
+    And "alice" has read todo "Learn Go"
+    When "alice" removes "bob" from project "Launch"
+    Then the request succeeds
+    When "alice" requests todo "Learn Go"
+    Then the todo has:
+      | assignee |  |
+    And the version of todo "Learn Go" has increased
+
+  @AC-14.6
+  Scenario: A collaborator lists members
+    When "bob" requests the members of project "Launch"
+    Then the request succeeds
+    And the list contains exactly "alice, bob"
+
+  @AC-14.7
+  Scenario: The owner can't be removed
+    When "alice" removes "alice" from project "Launch"
+    Then the request fails with status 409 and error code "conflict"
+    And "alice" has the role "owner" on project "Launch"

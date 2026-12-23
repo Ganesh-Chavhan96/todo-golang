@@ -66,3 +66,19 @@ Feature: Break a todo into subtasks
     When "alice" requests the next page
     Then the page contains 1 items
     And no item appears on more than one page
+
+  @AC-20.8
+  Scenario Outline: A subtask change keeps the todo's version
+    Given "alice" has read todo "Learn Go"
+    When "bob" <change>
+    Then the request succeeds
+    When "alice" updates the todo with the version they read
+    Then the request succeeds
+
+    Examples:
+      | change                                                   |
+      | adds the subtask "testing" to todo "Learn Go"            |
+      | checks off the subtask "syntax"                          |
+      | renames the subtask "syntax" to "basics"                 |
+      | moves the subtask "channels" before the subtask "syntax" |
+      | deletes the subtask "goroutines"                         |

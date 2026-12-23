@@ -25,21 +25,21 @@ Feature: Create and view todos
   @AC-16.2
   Scenario: A todo keeps all its fields
     When "alice" creates a todo in project "Launch" with:
-      | title       | Learn Go         |
-      | description | Read the tour    |
-      | status      | in_progress      |
-      | priority    | high             |
-      | due_date    | 2030-01-31       |
-      | assignee    | bob              |
+      | title       | Learn Go             |
+      | description | Read the tour        |
+      | status      | in_progress          |
+      | priority    | high                 |
+      | due_date    | 2030-01-31T00:00:00Z |
+      | assignee    | bob                  |
     Then the request succeeds
     When "alice" requests todo "Learn Go"
     Then the todo has:
-      | title       | Learn Go      |
-      | description | Read the tour |
-      | status      | in_progress   |
-      | priority    | high          |
-      | due_date    | 2030-01-31    |
-      | assignee    | bob           |
+      | title       | Learn Go             |
+      | description | Read the tour        |
+      | status      | in_progress          |
+      | priority    | high                 |
+      | due_date    | 2030-01-31T00:00:00Z |
+      | assignee    | bob                  |
 
   @AC-16.3
   Scenario Outline: Reject invalid todo fields

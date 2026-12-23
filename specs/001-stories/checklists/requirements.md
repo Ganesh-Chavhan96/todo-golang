@@ -34,4 +34,4 @@
 ## Notes
 
 - Gherkin is the deliverable, so naming it isn't an implementation detail
-- Eight points the design doesn't settle are listed as open questions. No scenario depends on their answers
+- Points the design doesn't settle are listed with their answers in the stories README

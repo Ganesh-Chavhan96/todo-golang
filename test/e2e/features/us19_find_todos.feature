@@ -10,10 +10,11 @@ Feature: Find todos
     And "alice" has a project "Launch"
     And "bob" is a collaborator on project "Launch"
     And project "Launch" has the following todos:
-      | title       | status      | priority | assignee | due_date   |
-      | Write docs  | pending     | low      | alice    |            |
-      | Fix bug     | in_progress | high     | bob      | 2020-01-01 |
-      | Ship it     | pending     | high     | alice    | 2030-01-01 |
+      | title       | status      | priority | assignee | due_date             |
+      | Write docs  | pending     | low      | alice    |                      |
+      | Fix bug     | in_progress | high     | bob      | 2020-01-01T00:00:00Z |
+      | Ship it     | pending     | high     | alice    | 2030-01-01T00:00:00Z |
+      | Old release | done        | medium   | alice    | 2019-01-01T00:00:00Z |
 
   @AC-19.1
   Scenario Outline: Filter and search todos
@@ -33,13 +34,13 @@ Feature: Find todos
   Scenario: Todos without a due date sort last
     When "alice" lists todos of project "Launch" with "sort=due_date"
     Then the request succeeds
-    And the list is in the order "Fix bug, Ship it, Write docs"
+    And the list is in the order "Old release, Fix bug, Ship it, Write docs"
 
   @AC-19.3
   Scenario: Pages have no duplicates or gaps
     Given project "Launch" has 57 more todos
     When "alice" reads every page of todos of project "Launch" with "limit=10"
-    Then 60 distinct items are returned
+    Then 61 distinct items are returned
     And no item appears on more than one page
 
   @AC-19.4
@@ -58,7 +59,7 @@ Feature: Find todos
     Examples:
       | query                        |
       | sort=due_date&status=pending |
-      | sort=priority                |
+      | sort=created_at              |
 
   @AC-19.6
   Scenario: A tampered cursor is rejected

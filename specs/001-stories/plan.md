@@ -24,7 +24,7 @@ Write 27 stories with acceptance criteria, one Gherkin feature per story, and a 
 
 **Constraints**: no Go code and no `go.mod` (S2-1). Sentence case headings
 
-**Scale/scope**: 27 stories and 106 acceptance criteria
+**Scale/scope**: 27 stories and 115 acceptance criteria
 
 ## Constitution check
 
