@@ -28,7 +28,7 @@ function gitSummary() {
 function main() {
   const input = readInput();
   try {
-    const log = rootPath('docs', 'handover', 'compaction-log.md');
+    const log = rootPath('.claude', 'handover', 'compaction-log.md');
     const agents = listActive(input.session_id).map(agentLabel);
     const block = [
       `## ${new Date().toISOString()}`,
@@ -46,7 +46,7 @@ function main() {
   }
 
   process.stdout.write(
-    'Preserve: current phase/stage, decisions made, pending user decisions, active work items and owners, next steps. See docs/handover/CURRENT.md.\n',
+    'Preserve: current phase/stage, decisions made, pending user decisions, active work items and owners, next steps. See .claude/handover/CURRENT.md.\n',
   );
 }
 

@@ -100,7 +100,7 @@ Operations: CRUD, move between columns, reorder within a column, filter by assig
 
 Pagination is cursor-based on every list: projects, board columns, trash and invitations.
 
-- The cursor is opaque and HMAC-signed: `base64url(JSON{v, sort, filterHash, keys}) + "." + base64url(HMAC-SHA256)`
+- The cursor is opaque and HMAC-signed: `base64url(JSON{v, sort, fh, keys}) + "." + base64url(HMAC-SHA256)`
 - Verify with `hmac.Equal`
 - Reject the cursor if the sort or filter changed
 - Keyset queries use a stable `(created_at, id)` or `(position, id)` ordering, never `OFFSET`
@@ -134,7 +134,7 @@ Pagination is cursor-based on every list: projects, board columns, trash and inv
 ### Code layout and conventions
 
 - go-kit layers: transport → endpoint → service → store
-- Official Go layout: `cmd/`, `internal/`, `pkg/`, `api/`
+- Official Go layout: `cmd/`, `internal/` (`internal/platform` for shared code), `api/`
 
 ### API and operations
 
@@ -231,13 +231,14 @@ From research on 2026-12-23.
 - CI on GitHub Actions: golangci-lint, `go vet`, unit and integration tests, buf lint and breaking checks, Redocly lint, commit-lint of PR titles, frontend build, Docker image builds
 - Changes reach `main` through PRs. Merges are squash merges with a conventional-commit title
 - Branch protection isn't available on a private repo on the free plan, so merging through PRs is a convention until the user decides otherwise
-- The supervisor decides the merge after CI passes and the reviewer approves, and a worker runs the merge command
+- After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
 
 ## Agent workflow
 
 - A supervisor/architect agent never writes code. It delegates to researcher, developer-1 to developer-4, tester and reviewer
-- Order: intake → research → design → user approval → build → test → review → fix loop (at most 2 rounds, then ask the user) → close
-- Small track (docs, config or tooling, under ~200 lines): 1 developer, then one combined test-and-review pass by the reviewer. Normal track: build → tester → reviewer. Fix rounds cover only must-fix and should-fix findings, and nice-to-haves go to `docs/backlog.md`
+- Order: intake → research → design → user approval → build → test → review → fix loop (at most 2 rounds, then ask the user) → merge → close
+- Small track (docs, config or tooling, under ~200 lines): 1 developer, then one combined test-and-review pass by the reviewer. Normal track: build → tester → reviewer. Fix rounds cover only must-fix and should-fix findings, and nice-to-haves become GitHub issues labelled `backlog`
+- After the reviewer approves and CI is green, the reviewer runs the squash merge (`gh pr merge --squash --delete-branch --match-head-commit`), cleans up the worktree and reports to the supervisor. The supervisor continues without asking the user.
 - The supervisor stays on Opus at medium effort. Worker effort is low or medium only
 
 ## Claude tooling
@@ -245,7 +246,7 @@ From research on 2026-12-23.
 - The user runs the Claude Code CLI inside VS Code's integrated terminal, connected with `/ide`. Diffs open in VS Code, and the Source Control panel is used to review changes
 - The status line shows model, context %, cost, session, branch and active workers
 - Left-side agent bar: option A. Active workers are shown on line 2 of the status line, because the user runs the Claude Code CLI in VS Code's integrated terminal
-- Handover: the model writes `docs/handover/CURRENT.md` at every milestone and when context reaches 70% or more
+- Handover: the model writes `.claude/handover/CURRENT.md` at every milestone and when context reaches 70% or more
 - The status line and hooks are built and tested: `SubagentStart` and `SubagentStop` agent tracking, a context warning at ≥70% that fires once per 10-point step, `SessionStart` injection of `CURRENT.md`, and a `PreCompact` log
 
 ## Environment
@@ -262,9 +263,10 @@ As of 2026-12-23.
   - Compose v5.8
   - kubectl 1.36
   - k6 2.4
+  - golangci-lint 2.16.0
+  - go-task 3.55.0
   - Claude Code CLI
 - Also verified: uv 0.14.0, PowerShell 7.7.1, k3d 5.9.0 and buf 1.76.0. Git `user.name` and `user.email` are set
-- Still to install: golangci-lint and go-task (S0-3)
 - `make` isn't needed. The task runner is Taskfile (go-task v3)
 - Race tests run in CI or Linux containers
 

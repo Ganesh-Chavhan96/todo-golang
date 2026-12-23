@@ -11,7 +11,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hooks-start-'));
 lib.setRoot(tmp);
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-const note = path.join(tmp, 'docs', 'handover', 'CURRENT.md');
+const note = path.join(tmp, '.claude', 'handover', 'CURRENT.md');
 fs.mkdirSync(path.dirname(note), { recursive: true });
 
 test('a short handover note is passed through', () => {
@@ -24,7 +24,7 @@ test('a long handover note is truncated with a pointer to the file', () => {
   const context = handoverContext();
   assert.strictEqual(context.length, MAX_CHARS);
   assert.ok(context.endsWith(TRUNCATED));
-  assert.strictEqual(TRUNCATED, '\n[truncated, read docs/handover/CURRENT.md]');
+  assert.strictEqual(TRUNCATED, '\n[truncated, read .claude/handover/CURRENT.md]');
 });
 
 test('prune removes only state older than 3 days', () => {
