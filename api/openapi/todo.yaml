@@ -40,6 +40,9 @@ info:
     limiter evaluated carries the `RateLimit-*` headers, including error responses. Responses it didn't evaluate,
     such as 401 or when it fails open, don't.
 
+    **User lookups.** The todo service gets user details from the auth service over gRPC. If a call fails or exceeds its
+    2 s deadline, the operation returns 503 `unavailable`.
+
     **IDs and times.** IDs are UUIDv7 strings. Times are RFC 3339 in UTC.
 servers:
   - url: /
@@ -173,7 +176,8 @@ paths:
       operationId: listMembers
       summary: List project members
       description: |
-        Ordered by join time, oldest first.
+        Ordered by join time, oldest first. User details come from the auth service: if that call fails or exceeds 2 s,
+        the response is 503 `unavailable`.
 
         Roles: owner and collaborator 200. Non-member 404.
       parameters:
@@ -270,7 +274,8 @@ paths:
         Invites a user by email or username. The invitation expires after 7 days.
 
         An identifier that matches no registered user gets 400. Inviting a member, or a user with an unexpired
-        pending invitation, gets 409.
+        pending invitation, gets 409. The user is looked up in the auth service: if that call fails or exceeds 2 s, the
+        response is 503 `unavailable`.
 
         Roles: owner 201. Collaborator 403. Non-member 404.
       requestBody:
@@ -699,7 +704,8 @@ paths:
         A todo that isn't in the trash gets 404. A todo whose project is in the trash gets 409: restore the
         project instead. Authorization runs before state checks, so a collaborator gets 403, not 409.
 
-        Restoring leaves the todo's `version` unchanged.
+        The restored todo goes to the end of its status column: its position is the column's highest position plus
+        1024. Restoring leaves the todo's `version` unchanged.
 
         Roles: owner 200. Collaborator 403. Non-member 404.
       responses:
@@ -1161,7 +1167,9 @@ components:
           examples:
             internal: { $ref: '#/components/examples/Internal' }
     Unavailable:
-      description: A required dependency is down (`unavailable`). Revocation checks fail closed.
+      description: |
+        A required dependency is down (`unavailable`). Revocation checks fail closed. A call to the auth service that
+        fails or exceeds its 2 s deadline also returns this.
       headers: *rateLimitHeaders
       content:
         application/json:
@@ -1319,7 +1327,9 @@ components:
       minLength: 1
       maxLength: 100
       pattern: '\S'
-      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
+      description: |
+        Leading and trailing spaces are trimmed first. The non-space rule, `minLength` and `maxLength` apply to the
+        trimmed value, and the trimmed value is stored.
       example: Learning
     ProjectDescription:
       type: string
@@ -1421,7 +1431,9 @@ components:
       minLength: 1
       maxLength: 200
       pattern: '\S'
-      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
+      description: |
+        Leading and trailing spaces are trimmed first. The non-space rule, `minLength` and `maxLength` apply to the
+        trimmed value, and the trimmed value is stored.
       example: Learn Go
     TodoDescription:
       type: string
@@ -1548,7 +1560,9 @@ components:
       minLength: 1
       maxLength: 200
       pattern: '\S'
-      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
+      description: |
+        Leading and trailing spaces are trimmed first. The non-space rule, `minLength` and `maxLength` apply to the
+        trimmed value, and the trimmed value is stored.
       example: Goroutines
     SubtaskCreate:
       type: object

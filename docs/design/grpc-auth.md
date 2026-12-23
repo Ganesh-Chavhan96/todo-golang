@@ -17,7 +17,8 @@ The todo service sends a static shared service token with every `auth.v1.UserSer
 | Caller behavior | The todo service treats that failure as its own misconfiguration: it logs it and returns 503 `unavailable`, never 401, to the user |
 | Exempt | `grpc.health.v1.Health`, if it's served |
 | Deadline | Every client call uses a 2 s deadline (context timeout) |
-| Server reflection | Enabled only when `ENV=dev` |
+| Call failure | If a call fails or exceeds the deadline, the todo API returns 503 `unavailable` to the user |
+| Server reflection | Enabled only when `ENV=dev`, and needs the `INTERNAL_GRPC_TOKEN` bearer token. It goes through the same interceptor, with no bypass. Reflection is a streaming RPC, so the check applies to streams as well as unary calls |
 | Logging | The metadata value is never logged or added to traces |
 | Rotation | Auth also accepts `INTERNAL_GRPC_TOKEN_PREVIOUS`. A non-empty value shorter than 43 characters stops auth from starting. An empty value is treated as unset: it's ignored and never matches. See [Token rotation](#token-rotation) |
 | Exposure | Port `:9091` is never routed by Traefik or published outside the Compose network or cluster |

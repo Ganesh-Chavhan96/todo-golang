@@ -625,7 +625,9 @@ components:
       maxLength: 32
     DisplayName:
       type: string
-      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
+      description: |
+        Leading and trailing spaces are trimmed first. The non-space rule, `minLength` and `maxLength` apply to the
+        trimmed value, and the trimmed value is stored.
       pattern: '\S'
       minLength: 1
       maxLength: 64
