@@ -108,3 +108,18 @@ func TestKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestSetHeadersClampsNegatives(t *testing.T) {
+	h := http.Header{}
+	SetHeaders(h, Result{Evaluated: true, Limit: -1, Remaining: -1, Reset: -time.Second, RetryAfter: -time.Second})
+	for header, want := range map[string]string{
+		"RateLimit-Limit":     "1",
+		"RateLimit-Remaining": "0",
+		"RateLimit-Reset":     "0",
+		"Retry-After":         "1",
+	} {
+		if got := h.Get(header); got != want {
+			t.Errorf("%s = %q, want %q", header, got, want)
+		}
+	}
+}

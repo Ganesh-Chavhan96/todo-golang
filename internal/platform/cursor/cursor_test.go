@@ -160,3 +160,33 @@ func TestEncodeFails(t *testing.T) {
 		}
 	}
 }
+
+// The tokens here are correctly signed and bound, so only the length can reject
+// them.
+func TestDecodeLengthLimit(t *testing.T) {
+	c := newCodec(t, keyV1)
+	var token string
+	var n int
+	for n = 1; len(token) < maxTokenLen; n++ {
+		token = encode(t, c, "created", nil, strings.Repeat("a", n))
+	}
+	if len(token) != maxTokenLen {
+		t.Fatalf("token length = %d, want %d", len(token), maxTokenLen)
+	}
+	var got string
+	if err := c.Decode(token, "created", nil, &got); err != nil {
+		t.Errorf("token of %d characters: %v", len(token), err)
+	}
+
+	body, _, _ := strings.Cut(token, ".")
+	data, err := encoding.DecodeString(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	longer := encoding.EncodeToString(bytes.Replace(data, []byte(`["a`), []byte(`["aa`), 1))
+	long := longer + "." + encoding.EncodeToString(sign(keyV1.Key, longer))
+	if len(long) <= maxTokenLen {
+		t.Fatalf("token length = %d, want over %d", len(long), maxTokenLen)
+	}
+	assertInvalid(t, "signed but too long", c.Decode(long, "created", nil, &got))
+}
