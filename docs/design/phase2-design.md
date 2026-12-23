@@ -41,7 +41,7 @@ Tokens:
 - Public REST on `:8082`
 - Own database: `todo.db`
 - Verifies JWTs locally with the mounted auth public key, and checks revocation in Valkey only
-- Calls auth over gRPC for user lookups. The call deadline and server reflection rules are in [grpc-auth.md](grpc-auth.md)
+- Calls auth over gRPC for user lookups, with a 2 s deadline. A failed or timed-out call gets 503 `unavailable`. The service token is described in [grpc-auth.md](grpc-auth.md)
 - Runs 3 background loops in the same process, which keeps one writer per SQLite file:
   - Outbox relay
   - Activity feed consumer
@@ -131,13 +131,14 @@ All IDs are UUIDv7 stored as text. All times are UTC in RFC 3339 format. The DBM
 
 ### Text fields
 
-- Project names, todo titles, subtask titles and `display_name` are trimmed and must contain a non-space character
+- Project names, todo titles, subtask titles and `display_name` are trimmed first. The non-space character rule and the length limits apply to the trimmed value, which is what gets stored
 - If `display_name` is omitted at register, it's set to the username
 
 ### Ordering and concurrency
 
 - Positions are integers with a gap of 1,024
 - A move takes `before_id` or `after_id`. If there's no gap left, the column is renumbered in the same transaction
+- A todo restored from the trash goes to the end of its status column
 - Optimistic concurrency uses `todos.version`. A stale version gets 409 `conflict`
 
 ## 4. API outline
@@ -205,7 +206,7 @@ Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL
 | Login per IP | `rl:login:ip:{ip}` | 20 per minute |
 | API per user | `rl:api:user:{uid}` | 20 per second, burst 40 |
 
-The per-account key uses `{user_id}` when the identifier resolves to a user, and the hash otherwise. An account then has one bucket whether the email or the username is used, and Valkey holds no personal data.
+The per-account key uses `{user_id}` when the identifier resolves to a user, and the hash otherwise. An account then has one bucket whether the email or the username is used, and the per-account key holds no email or username.
 
 ### Fail policy
 
@@ -223,7 +224,7 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 
 | Variable | Service | Default | Meaning |
 |---|---|---|---|
-| `ENV` | Both | `prod` | `dev` enables gRPC server reflection |
+| `ENV` | Both | `prod` | `dev` enables gRPC server reflection, which still needs the service token |
 | `HTTP_ADDR` | Both | auth `:8081`, todo `:8082` | REST listen address |
 | `GRPC_ADDR` | auth | `:9091` | gRPC listen address |
 | `DB_PATH` | Both | auth `/data/auth.db`, todo `/data/todo.db` | SQLite database file |
@@ -287,6 +288,10 @@ Delivery:
 | What is `due_date`? | A nullable UTC RFC 3339 date-time. A todo is overdue when `due_date` has passed and its status isn't `done` |
 | Go module path | `github.com/Ganesh-Chavhan96/todo-golang` |
 | Do developer-facing stories need Gherkin? | No, they may be checked by scripts and lint instead (constitution 2.0.0) |
+| Where does a todo restored from the trash go? | To the end of its status column, at position column maximum + 1,024 |
+| Does gRPC server reflection need the service token? | Yes. Reflection is on only with `ENV=dev`, and it also requires the `INTERNAL_GRPC_TOKEN` bearer token, with no bypass |
+| Are name fields validated before or after trimming? | After. Project names, todo titles, subtask titles and `display_name` are trimmed first, the non-space rule and minimum and maximum lengths are checked on the trimmed value, and that value is stored |
+| What does the todo API return when its gRPC call to auth fails? | 503 `unavailable`, including when the call exceeds the 2 s deadline |
 
 ## 7. Queue emulator
 
