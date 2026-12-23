@@ -1,6 +1,6 @@
 # Todo-Golang requirements v1
 
-Date: 2026-12-23. Status: requirements agreed, except items marked **PENDING**. Items under [Open questions](#open-questions) aren't settled.
+Date: 2026-12-23. Status: requirements agreed, and the [Phase 2 design](../design/phase2-design.md) is approved. All decisions are listed under [Resolved decisions](#resolved-decisions) and [Resolved questions](#resolved-questions).
 
 ## Overview
 
@@ -34,7 +34,7 @@ Roles are per project. There is no system admin.
 | Role | Can | Cannot |
 |---|---|---|
 | Owner (the creator) | Everything: view the board; CRUD and move todos and subtasks; rename and describe the project; delete the project; invite collaborators, cancel invites, remove members; restore and permanently delete trash items | |
-| Collaborator | View the project and board; create, edit, move and delete todos and subtasks (deleted todos go to trash); leave the project | Rename the project, delete the project, manage members, restore trash items, permanently delete trash items |
+| Collaborator | View the project and board; create, edit, move and delete todos and subtasks (deleted todos go to trash); view the trash; leave the project | Rename the project, delete the project, manage members, restore trash items, permanently delete trash items |
 | Non-member | Nothing. Gets 404 (not 403), so the project's existence isn't revealed | See the project |
 
 ### Visibility
@@ -93,7 +93,7 @@ Operations: CRUD, move between columns, reorder within a column, filter by assig
 
 - Deleting a todo moves it to trash
 - Deleting a project moves the project and all its todos to trash together
-- Only the owner can restore or permanently delete
+- Collaborators can view the trash, but only the owner can restore or permanently delete
 - Items are purged automatically after 30 days
 
 ## Pagination
@@ -117,7 +117,7 @@ Pagination is cursor-based on every list: projects, board columns, trash and inv
 - Invitation inbox
 - Member management (owner only)
 - Trash
-- Activity feed (**PENDING**: only if [decision 2](#2-queue-scope-pending) is option A)
+- Activity feed (per project)
 
 ## Architecture
 
@@ -160,7 +160,7 @@ All accepted.
 
 1. Cursor pagination rules (see [Pagination](#pagination))
 2. Consistent error contract
-3. Rate-limit design doc covering scope, algorithm (token bucket Lua script in Valkey), keys, fail-open/closed policy (see [Open questions](#open-questions)) and 429 with `Retry-After`
+3. Rate-limit design doc covering scope, algorithm (token bucket Lua script in Valkey), keys, fail-open/closed policy (see [Resolved questions](#resolved-questions)) and 429 with `Retry-After`
 4. OpenTelemetry SDK → OTel Collector (contrib) → traces to Zipkin and metrics to Prometheus, with trace context propagated across gRPC
 5. Structured logs with redaction
 6. Resilience: timeouts, bounded pools, graceful shutdown, health and readiness
@@ -168,7 +168,7 @@ All accepted.
 8. Load-test method: warm-up, then sustained load, a documented read/write mix, at least 1,000,000 requests, client-side and server-side metrics, and a report with at least 3 findings and the mitigations tried
 9. Docker Compose for development and integration tests, with k3d as the deployment target
 10. A 2–4 page design note
-11. An AWS-style queue integration: included, but the details are **PENDING** (see [Pending decisions](#pending-decisions))
+11. An AWS-style queue integration: ElasticMQ, with events feeding a per-project activity feed (see [Resolved decisions](#resolved-decisions))
 12. Idempotency keys: a later extra
 
 ## Docs and specs
@@ -229,7 +229,8 @@ From research on 2026-12-23.
 - One branch per issue (for example, `feat/12-project-invitations`). Parallel developers use separate git worktrees
 - Each PR says "Closes #n"
 - CI on GitHub Actions: golangci-lint, `go vet`, unit and integration tests, buf lint and breaking checks, Redocly lint, commit-lint of PR titles, frontend build, Docker image builds
-- `main` is protected. Merges are squash merges with a conventional-commit title
+- Changes reach `main` through PRs. Merges are squash merges with a conventional-commit title
+- Branch protection isn't available on a private repo on the free plan, so merging through PRs is a convention until the user decides otherwise
 - The supervisor decides the merge after CI passes and the reviewer approves, and a worker runs the merge command
 
 ## Agent workflow
@@ -263,8 +264,8 @@ As of 2026-12-23.
   - k6 2.4
   - Claude Code CLI
 - Also verified: uv 0.14.0, PowerShell 7.7.1, k3d 5.9.0 and buf 1.76.0. Git `user.name` and `user.email` are set
-- Still to install: golangci-lint
-- `make` isn't needed. The task runner is an [open question](#open-questions)
+- Still to install: golangci-lint and go-task (S0-3)
+- `make` isn't needed. The task runner is Taskfile (go-task v3)
 - Race tests run in CI or Linux containers
 
 ## Phases and stages
@@ -273,18 +274,18 @@ As of 2026-12-23.
 |---|---|---|
 | 0 | Brainstorm | Done |
 | 1 | Research | Done |
-| 2 | Design: architecture, repo layout, DBML, API/gRPC contract outline, cursor, error and rate-limit design, event schema (depends on PENDING queue scope decision (A/B/C)), and S0–S11 work items, followed by user approval | Next, awaiting the queue decisions |
-| 3 | Build stages S0–S11 | Early S0 tooling done, tested and approved. Rest of S0 pending |
+| 2 | Design: architecture, repo layout, DBML, API/gRPC contract outline, cursor, error and rate-limit design, event schema, and S0–S11 work items, followed by user approval | Done: [design](../design/phase2-design.md) approved 2026-12-23 |
+| 3 | Build stages S0–S11 | In progress: S0 |
 
 | Stage | Content |
 |---|---|
 | S0 | Foundation: repo, Spec Kit with constitution, labels and milestones, CI, status line, hooks, handover |
 | S1 | Specs: stories, acceptance criteria, Gherkin, OpenAPI, proto, DBML, migrations |
-| S2 | Platform: Go modules, shared packages for errors, logging, config, OTel and cursor, Docker Compose, a go-kit+grpc spike, a queue SDK smoke test (depends on PENDING queue scope decision (A/B/C)) |
+| S2 | Platform: Go modules, shared packages for errors, logging, config, OTel and cursor, Docker Compose, a go-kit+grpc spike, an SQS SDK smoke test against ElasticMQ |
 | S3 | Auth service |
 | S4 | Projects, invitations and members |
 | S5 | Board: todos, subtasks, trash, pagination |
-| S6 | Events (depends on PENDING queue scope decision (A/B/C)) and hardening |
+| S6 | Events, activity feed and hardening |
 | S7 | Frontend |
 | S8 | E2e and concurrency |
 | S9 | k3d |
@@ -301,30 +302,23 @@ As of 2026-12-23.
 - Real-time WebSockets
 - Ownership transfer
 
-## Pending decisions
+## Resolved decisions
 
-### 1. Queue emulator (PENDING)
+### 1. Queue emulator
 
-| Option | Details |
+**ElasticMQ everywhere**: Docker Compose, CI and k3d (a plain Deployment plus a Service). It's free, Apache-2.0 and has an SQS API. LocalStack isn't used, so no account or auth token is needed. Queues are defined in the ElasticMQ config. Compatibility with the AWS SDK v2 is checked by a smoke test in S2-5.
+
+### 2. Queue scope
+
+**Option A**: publish events (`TodoCreated`, `TodoMoved`, `MemberInvited` and so on), plus a worker that builds a per-project activity feed shown in the UI.
+
+## Resolved questions
+
+Decided in the [Phase 2 design](../design/phase2-design.md).
+
+| Question | Answer |
 |---|---|
-| LocalStack | Hobby plan, free for non-commercial personal use. Needs an account and the `LOCALSTACK_AUTH_TOKEN` environment variable, which must never be committed and goes in a gitignored `.env` |
-| ElasticMQ | Free, Apache-2.0, SQS API. Compatibility with the AWS SDK v2 JSON protocol needs a smoke test |
-
-### 2. Queue scope (PENDING)
-
-| Option | Details |
-|---|---|
-| A (recommended) | Publish events (`TodoCreated`, `TodoMoved`, `MemberInvited` and so on), plus a worker that builds a per-project activity feed shown in the UI |
-| B | Publish only |
-| C | Drop the queue |
-
-Option C would change quality item 11, which currently says the queue is included.
-
-## Open questions
-
-These aren't decided. They will be decided in the Phase 2 design.
-
-- Password hashing: argon2id or bcrypt?
-- Fail-open/closed policy (proposed: closed for revocation, open for rate limits)
-- Task runner: a Go task runner or PowerShell scripts?
-- Can collaborators view the trash?
+| Password hashing | argon2id (64 MiB, t=3, p=2) |
+| Fail-open/closed policy | Revocation checks fail closed (503). Rate limits fail open, with a warning log and a metric. The board cache is bypassed |
+| Task runner | Taskfile (go-task v3) |
+| Can collaborators view the trash? | Yes, but they can't restore or permanently delete |

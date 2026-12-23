@@ -1,6 +1,6 @@
 # Backlog
 
-Nice-to-haves. These become GitHub issues labelled `backlog` once the repo exists.
+Nice-to-haves. These items are now GitHub issues #1–#5, labelled `backlog`.
 
 | Item | Description | Source |
 |---|---|---|

@@ -1,0 +1,286 @@
+# Phase 2 design
+
+Approved: 2026-12-23. Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+
+## Contents
+
+1. [Architecture](#1-architecture)
+2. [Repo layout](#2-repo-layout)
+3. [Data model](#3-data-model)
+4. [API outline](#4-api-outline)
+5. [Cross-cutting concerns](#5-cross-cutting-concerns)
+6. [Resolved open questions](#6-resolved-open-questions)
+7. [Queue emulator](#7-queue-emulator)
+8. [Work items](#8-work-items)
+
+## 1. Architecture
+
+### Auth service
+
+- Public REST on `:8081` and internal gRPC on `:9091`
+- Own database: `auth.db`
+- gRPC service `auth.v1.UserService`:
+  - `GetUser`
+  - `LookupUser`, by email or username
+  - `BatchGetUsers`, up to 100 users
+
+Tokens:
+
+| Item | Design |
+|---|---|
+| Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL |
+| Refresh token | Lasts 7 days and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
+| Logout | Puts the access token's `jti` in the Valkey revocation list, with a TTL equal to the token's remaining life |
+| Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
+
+### Todo service
+
+- Public REST on `:8082`
+- Own database: `todo.db`
+- Verifies JWTs locally with the mounted auth public key, and checks revocation in Valkey only
+- Calls auth over gRPC for user lookups
+- Runs 3 background loops in the same process, which keeps one writer per SQLite file:
+  - Outbox relay
+  - Activity feed consumer
+  - 30-day trash purge
+
+### SQLite
+
+- Driver: modernc
+- One writer connection: WAL, `_txlock=immediate`, `busy_timeout=5000` and `foreign_keys`
+- A read-only pool of 6 connections
+- Goose migrations are embedded and run at startup
+
+### Valkey
+
+Valkey holds 3 things:
+
+- The revocation list
+- Token-bucket rate limits
+- A board read cache. Keys look like `board:{project}:v{n}`, where `n` is bumped on every project write, with a 60 s TTL
+
+### Queue
+
+| Item | Design |
+|---|---|
+| Queue | SQS FIFO `todo-events.fifo` |
+| `MessageGroupId` | `project_id` |
+| `MessageDeduplicationId` | `event_id` |
+| Dead-letter queue | `todo-events-dlq.fifo`, with `maxReceiveCount` 5 |
+| Client | AWS SDK for Go v2. The endpoint is set only through the `AWS_ENDPOINT_URL_SQS` environment variable or `BaseEndpoint` |
+
+### Edge and observability
+
+- Traefik routes as in the [requirements](../requirements/requirements-v1.md#routing-traefik)
+- Swagger UI is embedded in each service
+- OTel SDK → OTel Collector → Zipkin and Prometheus
+
+## 2. Repo layout
+
+The repo is one Go module.
+
+| Path | Content |
+|---|---|
+| `cmd/auth`, `cmd/todo` | Service entry points |
+| `internal/platform/` | Shared packages: `errors`, `config`, `log`, `otel`, `httpx`, `health`, `cursor`, `ratelimit`, `sqlitex`, `valkeyx`, `authn` and `sqsx`. `httpx` covers request ID, recovery, timeouts and the access log |
+| `internal/auth/` | `transport/http`, `transport/grpc`, `endpoint`, `service`, `store` and `store/migrations` |
+| `internal/todo/` | `transport/http`, `endpoint`, `service`, `store`, `store/migrations`, `events`, `feed` and `purge`. `events` holds the outbox and relay, and `feed` holds the consumer |
+| `internal/gen/` | Generated code: oapi-codegen models and buf output |
+| `api/openapi/` | `auth.yaml` and `todo.yaml` |
+| `api/proto/auth/v1/` | `auth.proto` |
+| `buf.yaml` | buf configuration |
+| `docs/design/` | `phase2-design.md`, `schema/auth.dbml`, `schema/todo.dbml`, `rate-limit.md` and `events.md` |
+| `docs/stories/` | User stories |
+| `test/e2e` | godog tests |
+| `test/load` | k6 scripts |
+| `test/spike` | Spikes |
+| `deploy/compose`, `deploy/k3d` | Docker Compose and k3d deployment |
+| `web/` | Frontend |
+| `.specify/` | Spec Kit |
+| `.github/workflows/` | CI |
+| `Taskfile.yml` | Task runner |
+
+Apart from this document, the files under `docs/design/` are written in later stages.
+
+## 3. Data model
+
+All IDs are UUIDv7 stored as text. All times are UTC in RFC 3339 format. The DBML and migrations are written in S1-4.
+
+### auth.db
+
+| Table | Columns | Constraints |
+|---|---|---|
+| `users` | `id`, `email`, `username`, `password_hash`, `display_name`, `created_at`, `updated_at` | `email` and `username` are unique, case-insensitive (`nocase`) |
+| `refresh_tokens` | `id`, `user_id`, `family_id`, `token_hash`, `expires_at`, `revoked_at`, `replaced_by`, `created_at` | `token_hash` is unique |
+
+### todo.db
+
+| Table | Columns | Constraints and notes |
+|---|---|---|
+| `projects` | `id`, `owner_id`, `name`, `description`, `created_at`, `updated_at`, `deleted_at`, `deleted_by` | |
+| `project_members` | `project_id`, `user_id`, `role` (`owner` or `collaborator`), `joined_at` | Primary key (`project_id`, `user_id`). "Shared" is derived from the existence of a collaborator row |
+| `invitations` | `id`, `project_id`, `inviter_id`, `invitee_id`, `status` (`pending`, `accepted`, `declined`, `cancelled` or `expired`), `expires_at`, `created_at`, `responded_at` | Partial unique index on (`project_id`, `invitee_id`) `WHERE status='pending'` |
+| `todos` | `id`, `project_id`, `title`, `description`, `status`, `priority`, `due_date` (nullable), `assignee_id` (nullable), `creator_id`, `position`, `version`, `created_at`, `updated_at`, `deleted_at`, `deleted_by`, `trashed_with_project` | |
+| `subtasks` | `id`, `todo_id`, `title`, `done`, `position`, `created_at`, `updated_at` | |
+| `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at` | `seq` is autoincrement. `event_id` is unique |
+| `activity` | `event_id`, `project_id`, `seq`, `type`, `actor_id`, `data` (JSON), `occurred_at` | Primary key `event_id`. Index on (`project_id`, `seq` desc) |
+
+### Ordering and concurrency
+
+- Positions are integers with a gap of 1,024
+- A move takes `before_id` or `after_id`. If there's no gap left, the column is renumbered in the same transaction
+- Optimistic concurrency uses `todos.version`. A stale version gets 409 `conflict`
+
+## 4. API outline
+
+All paths are under `/api/v1`, except the health and metrics endpoints of each service. The full contracts are written in S1-2 (auth and proto) and S1-3 (todo).
+
+| Area | Endpoints |
+|---|---|
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/me`, `POST /auth/me/password`, `GET /auth/.well-known/jwks.json` |
+| Projects | `GET /projects`, `POST /projects`, `GET /projects/{id}`, `PATCH /projects/{id}`, `DELETE /projects/{id}` |
+| Members | `GET /projects/{id}/members`, `DELETE /projects/{id}/members/{uid}`, `POST /projects/{id}/leave` |
+| Invitations | `GET /projects/{id}/invitations`, `POST /projects/{id}/invitations`, `DELETE /projects/{id}/invitations/{iid}`, `GET /invitations` (inbox), `POST /invitations/{iid}/accept`, `POST /invitations/{iid}/decline` |
+| Todos | `GET /projects/{id}/todos`, `POST /projects/{id}/todos`, `GET /todos/{tid}`, `PATCH /todos/{tid}`, `DELETE /todos/{tid}`, `POST /todos/{tid}/move` |
+| Subtasks | `GET /todos/{tid}/subtasks`, `POST /todos/{tid}/subtasks`, `PATCH /subtasks/{sid}`, `DELETE /subtasks/{sid}`, `POST /subtasks/{sid}/move` |
+| Trash | `GET /projects/{id}/trash`, `POST /trash/todos/{tid}/restore`, `DELETE /trash/todos/{tid}`, `GET /trash/projects`, `POST /trash/projects/{id}/restore`, `DELETE /trash/projects/{id}` |
+| Activity | `GET /projects/{id}/activity?cursor=` |
+| Both services | `/healthz`, `/readyz`, `/metrics` |
+
+The todo list takes these query parameters: `status`, `assignee`, `priority`, `overdue`, `q`, `sort`, `cursor` and `limit`.
+
+## 5. Cross-cutting concerns
+
+### Errors
+
+All errors use one JSON shape:
+
+```json
+{"error":{"code":"","message":"","request_id":"","details":[{"field":"","issue":""}]}}
+```
+
+| Code | Status | Notes |
+|---|---|---|
+| `validation_failed` | 400 | |
+| `unauthenticated` | 401 | |
+| `forbidden` | 403 | Members who lack the role |
+| `not_found` | 404 | Also returned to non-members |
+| `conflict` | 409 | |
+| `invalid_cursor` | 400 | |
+| `rate_limited` | 429 | |
+| `unavailable` | 503 | |
+| `internal` | 500 | |
+
+### Cursor
+
+- Format: `base64url(JSON{v,sort,fh,keys}) "." base64url(HMAC-SHA256)`, checked with `hmac.Equal`
+- `v` is the key version, for rotation
+- `fh` is a SHA-256 of the canonical filter and sort. A mismatch is rejected
+- Default page size is 25 and the maximum is 100
+- Due date sort uses (`due_date IS NULL`, `due_date`, `id`), so nulls go last
+
+### Rate limits
+
+Rate limits use a token-bucket Lua script in Valkey. A limited request gets 429 with `Retry-After`, and responses include `RateLimit-*` headers. Limits are configurable.
+
+| Limit | Key | Value |
+|---|---|---|
+| Login per account | `rl:login:acct:{identifier}` | 5 per minute |
+| Login per IP | `rl:login:ip:{ip}` | 20 per minute |
+| API per user | `rl:api:user:{uid}` | 20 per second, burst 40 |
+
+### Fail policy
+
+What happens when Valkey can't be used:
+
+| Feature | Policy |
+|---|---|
+| Revocation checks | Fail closed (503) |
+| Rate limits | Fail open, with a warning log and a metric |
+| Board cache | Bypassed |
+
+### Events
+
+Envelope:
+
+```text
+{event_id, type, version:1, project_id, actor_id, occurred_at, seq, data}
+```
+
+Types:
+
+| Area | Types |
+|---|---|
+| Projects | `ProjectCreated`, `ProjectUpdated`, `ProjectTrashed`, `ProjectRestored` |
+| Members and invitations | `MemberInvited`, `InviteAccepted`, `InviteDeclined`, `InviteCancelled`, `MemberRemoved`, `MemberLeft` |
+| Todos | `TodoCreated`, `TodoUpdated`, `TodoMoved`, `TodoAssigned`, `TodoTrashed`, `TodoRestored` |
+| Subtasks | `SubtaskAdded`, `SubtaskToggled`, `SubtaskDeleted` |
+
+Delivery:
+
+- **Transactional outbox**: the change and its outbox row go in one transaction
+- **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only
+- **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
+- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. `traceparent` is stored in the outbox row
+- **Retention and replay**: outbox rows are kept for 7 days. `task events:replay` re-publishes them, and consumer deduplication makes duplicates safe
+- **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
+
+## 6. Resolved open questions
+
+| Question | Decision |
+|---|---|
+| Password hashing | argon2id (64 MiB, t=3, p=2) |
+| Fail-open/closed policy | See [Fail policy](#fail-policy) |
+| Task runner | Taskfile (go-task v3) |
+| Can collaborators view the trash? | Yes, but they can't restore or permanently delete |
+
+## 7. Queue emulator
+
+Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In k3d it runs as a plain Deployment plus a Service.
+
+- No LocalStack, no account and no auth token
+- Queues are defined in the ElasticMQ config
+- Whether to persist messages is decided in S2-5. The SQS SDK smoke test there covers FIFO, the queue URL format and the JSON protocol
+
+## 8. Work items
+
+| ID | Work item |
+|---|---|
+| S0-1 | Repo, labels, milestones and backlog issues (done) |
+| S0-2 | Spec Kit 1.5.1 and constitution |
+| S0-3 | CI, golangci-lint and go-task |
+| S0-4 | Design and requirements docs |
+| S1-1 | Stories, acceptance criteria and Gherkin |
+| S1-2 | `auth.yaml`, proto and buf |
+| S1-3 | `todo.yaml` |
+| S1-4 | DBML and migrations |
+| S2-1 | `go.mod` and platform `errors`, `config`, `log` and `sqlitex` |
+| S2-2 | `cursor` and `ratelimit` |
+| S2-3 | `otel`, `httpx`, `health`, `authn` and `valkeyx` |
+| S2-4 | Docker Compose and Taskfile |
+| S2-5 | go-kit with grpc 1.86 spike, and the SQS smoke test against ElasticMQ |
+| S3-1 | Auth store |
+| S3-2 | Auth service layer |
+| S3-3 | Auth REST, gRPC and Swagger UI |
+| S4-1 | Todo store and access rules |
+| S4-2 | Projects and members |
+| S4-3 | Invitations |
+| S5-1 | Todos, move and filters |
+| S5-2 | Subtasks |
+| S5-3 | Trash and purge |
+| S5-4 | Board cache |
+| S6-1 | Outbox and relay |
+| S6-2 | Consumer, feed API and dead-letter queue |
+| S6-3 | Hardening |
+| S7 | Frontend |
+| S8 | E2e and concurrency |
+| S9 | k3d |
+| S10 | Load test and report |
+| S11 | Design note, README and demo |
+
+Order:
+
+- The S1 items run in parallel
+- S2-1 goes first. S2-2, S2-3 and S2-4 then run in parallel, followed by S2-5
+
+Each stage has an acceptance check from the approved plan, for example: lint passes, migrations apply, Gherkin passes, cursor tests show no duplicate or skipped records, and the load test runs at least 1,000,000 requests.
