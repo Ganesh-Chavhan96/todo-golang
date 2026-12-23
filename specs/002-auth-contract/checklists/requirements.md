@@ -23,4 +23,4 @@
 
 ## Notes
 
-- Whether a password change ends other sessions is open. See the assumptions in the spec.
+- A password change ends the user's other sessions and keeps the current one.

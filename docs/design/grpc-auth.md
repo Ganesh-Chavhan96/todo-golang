@@ -11,14 +11,20 @@ The todo service sends a static shared service token with every `auth.v1.UserSer
 | Metadata | `authorization: Bearer <token>` |
 | Token | At least 32 random bytes, base64url encoded |
 | Configuration | `INTERNAL_GRPC_TOKEN` in both services: from a gitignored env file in Docker Compose and a Secret in k3d |
-| Startup | Both services refuse to start if the token is missing or shorter than 43 characters |
+| Startup | Both services refuse to start if the token is missing or shorter than 43 characters. Auth also refuses to start if `INTERNAL_GRPC_TOKEN_PREVIOUS` is set and shorter than 43 characters |
 | Check | Constant-time comparison |
 | Failure | gRPC `UNAUTHENTICATED` |
 | Caller behavior | The todo service treats that failure as its own misconfiguration: it logs it and returns 503 `unavailable`, never 401, to the user |
 | Exempt | `grpc.health.v1.Health`, if it's served |
 | Logging | The metadata value is never logged or added to traces |
-| Rotation | Auth also accepts `INTERNAL_GRPC_TOKEN_PREVIOUS`. Set it, roll auth, roll todo, then remove it |
+| Rotation | Auth also accepts `INTERNAL_GRPC_TOKEN_PREVIOUS`. An unset or empty value is ignored and never matches. See [Token rotation](#token-rotation) |
 | Exposure | Port `:9091` is never routed by Traefik or published outside the Compose network or cluster |
+
+## Token rotation
+
+1. Set auth `INTERNAL_GRPC_TOKEN` to the new token and `INTERNAL_GRPC_TOKEN_PREVIOUS` to the old one, then roll auth.
+2. Set todo `INTERNAL_GRPC_TOKEN` to the new token, then roll todo.
+3. Remove `INTERNAL_GRPC_TOKEN_PREVIOUS`, then roll auth.
 
 ## Transport
 

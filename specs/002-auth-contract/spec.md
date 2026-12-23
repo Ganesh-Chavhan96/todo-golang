@@ -95,5 +95,4 @@ The todo service can find users and verify access tokens, and only trusted servi
 - Registration returns the new user and no tokens. The client then signs in.
 - The display name is optional at registration and defaults to the username.
 - A profile update can change email, username and display name. Email verification is out of scope.
-- The design doesn't say whether a password change ends other sessions, so the contract doesn't promise either way.
 - Behaviour scenarios in Gherkin belong to S1-1, and Go tests belong to the build stages.

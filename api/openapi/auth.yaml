@@ -205,6 +205,13 @@ paths:
       responses:
         '204':
           description: Signed out
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '401':
@@ -224,6 +231,13 @@ paths:
       responses:
         '200':
           description: The profile
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
           content:
             application/json:
               schema:
@@ -259,6 +273,13 @@ paths:
       responses:
         '200':
           description: The updated profile
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
           content:
             application/json:
               schema:
@@ -288,7 +309,12 @@ paths:
       tags: [profile]
       operationId: changePassword
       summary: Change the password
-      description: A wrong current password returns 400 `validation_failed` on `current_password`, not 401.
+      description: |
+        A wrong current password returns 400 `validation_failed` on `current_password`, not 401.
+
+        A successful change revokes all of the user's other refresh token families. The current session,
+        identified by the access token's `sid` claim, stays signed in. Access tokens already issued to
+        other sessions stay valid until they expire (up to 15 minutes).
       requestBody:
         required: true
         content:
@@ -301,6 +327,13 @@ paths:
       responses:
         '204':
           description: The password was changed
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '401':
@@ -399,7 +432,8 @@ components:
       bearerFormat: JWT
       description: |
         Ed25519 (EdDSA) access token with a 15-minute lifetime. The `sub` claim is the user ID,
-        `jti` identifies the token for revocation and the `kid` header selects the key in the JWKS.
+        `sid` is the refresh token family ID (`family_id`) of the session, `jti` identifies the token
+        for revocation and the `kid` header selects the key in the JWKS.
 
   headers:
     RetryAfter:
@@ -566,7 +600,9 @@ components:
         password:
           $ref: '#/components/schemas/NewPassword'
         display_name:
-          $ref: '#/components/schemas/DisplayName'
+          description: Defaults to the username when omitted
+          allOf:
+            - $ref: '#/components/schemas/DisplayName'
     LoginRequest:
       type: object
       additionalProperties: false
