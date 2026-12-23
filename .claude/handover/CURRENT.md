@@ -10,10 +10,15 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 - Phase 0 (brainstorm) and Phase 1 (research): done
 - Phase 2 (design): **approved** 2026-12-23. See `docs/design/phase2-design.md`
-- Phase 3 (build): stage S0 is complete. S1 (specs) is next
+- Phase 3 (build): stages S0 (foundation) and S1 (specs) are complete. Next: S2 platform
   - S0-1: done. Repo https://github.com/Ganesh-Chavhan96/todo-golang (private, squash-only), 18 labels, 12 milestones, backlog in GitHub issues labelled `backlog`
   - S0-2 (Spec Kit and constitution), S0-3 (CI, golangci-lint and go-task) and S0-4 (design docs): done. PRs #7, #10 and #11 are merged
   - S0-5 (handover move and doc tidy, PR #13) and S0-6 (review follow-ups, issue #22): done
+- S1: done, and issue #21 is closed. Merged PRs:
+  - #28: `auth.yaml`, proto, buf and `grpc-auth.md` (closes #25)
+  - #29: `todo.yaml` (closes #26)
+  - #30: stories and 27 Gherkin features, 115 acceptance criteria (closes #24)
+  - #31: DBML, goose migrations, constitution 2.0.0 and design §6 decisions (closes #27)
 - Nice-to-haves are GitHub issues labelled `backlog`
 - `docs/` holds only project material. Agent workflow files live under `.claude/`
 
@@ -38,6 +43,14 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 - OTel → Collector → Zipkin and Prometheus. Docker Compose for dev, k3d for deployment
 - Private monorepo `todo-golang` under `Ganesh-Chavhan96`, one branch per issue, worktrees for parallel developers, squash merge with a conventional-commit title
 - The supervisor never writes code. It delegates to researcher, developer-1 to developer-4, tester and reviewer. A developer runs the `/speckit-*` steps. Fix loop: at most 2 rounds, then ask the user
+- Added in S1 (full list: `docs/design/phase2-design.md` §6):
+  - A password change revokes the user's other refresh families and keeps the current session. Access tokens carry a `sid` (`family_id`) claim
+  - Internal gRPC auth: static shared bearer token `INTERNAL_GRPC_TOKEN` (min 43 characters), optional `INTERNAL_GRPC_TOKEN_PREVIOUS` for rotation, plaintext inside Compose/k3d (`docs/design/grpc-auth.md`). S2-4 and S9 must supply it to both services
+  - A removed or departed member's todos are unassigned (version bumped). Trashing a project cancels pending invites. A move bumps the version; trash, restore and subtask changes don't
+  - Error precedence: non-member 404, then role 403, then state 404/409. A `limit` outside 1..100 → 400, never clamped
+  - `due_date` is a nullable UTC RFC 3339 date-time. Priority is stored as 1–3 (low/medium/high)
+  - Go module path: `github.com/Ganesh-Chavhan96/todo-golang`
+  - Constitution 2.0.0: developer-facing stories may be checked by scripts and lint instead of Gherkin
 
 ## Working rules (approved)
 
@@ -47,6 +60,10 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 - Normal track: build → tester → reviewer
 - Fix rounds cover only must-fix and should-fix findings. Nice-to-haves become GitHub issues labelled `backlog`
 - Work in vertical slices, keep briefs and reports compact, and research only new unknowns
+- Settle cross-item decisions in the design step before parallel builds
+- Spec, docs and config items get one combined test-and-review pass by the reviewer (ask the user if over ~200 lines)
+- Re-review briefs carry the full earlier findings list
+- Each agent uses its own scratchpad subfolder (a script collision happened in S1)
 - Session hygiene: update this file at every milestone and at the 70% warning. The user runs `/clear` at stage boundaries, then says "continue from the handover"
 
 ## Claude tooling
@@ -62,13 +79,17 @@ Todo-Golang is a multi-user, project-based todo app: login, project list, a Kanb
 
 ## Next steps
 
-1. S1 specs, 4 items in parallel:
-   - S1-1: stories and Gherkin
-   - S1-2: `auth.yaml` and proto (with buf), including internal gRPC authentication (issue #21)
-   - S1-3: `todo.yaml`, including pagination of member and subtask lists (issue #21)
-   - S1-4: DBML and migrations
+1. S2-1 first: `go.mod` and platform errors, config, log and sqlitex. sqlitex must set `foreign_keys` on the connection and write fixed-width timestamps
+2. Then S2-2, S2-3 and S2-4 in parallel, then S2-5
 
-Build stages after that: S2 platform, S3 auth, S4 projects and invitations, S5 board, S6 events and hardening, S7 frontend, S8 e2e and concurrency, S9 k3d, S10 load test, S11 design note and demo.
+Carry-overs:
+
+- #20: expire stale invites before insert (S4)
+- #36: `display_name` default `''` conflicts with the contract minimum of 1 (fix in S3)
+- Purge must delete activity rows explicitly (S5-3)
+- Backlog issues #32–#43
+
+Build stages: S2 platform, S3 auth, S4 projects and invitations, S5 board, S6 events and hardening, S7 frontend, S8 e2e and concurrency, S9 k3d, S10 load test, S11 design note and demo.
 
 ## Environment status (2026-12-23)
 
