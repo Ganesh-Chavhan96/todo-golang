@@ -11,7 +11,7 @@ CLAUDE.local.md
 *.db-shm
 node_modules/
 dist/
-.claude/handover/compaction-log.md
+.claude/handover/
 bin/
 coverage/
 coverage.*
