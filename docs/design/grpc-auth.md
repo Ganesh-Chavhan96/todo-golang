@@ -11,13 +11,13 @@ The todo service sends a static shared service token with every `auth.v1.UserSer
 | Metadata | `authorization: Bearer <token>` |
 | Token | At least 32 random bytes, base64url encoded |
 | Configuration | `INTERNAL_GRPC_TOKEN` in both services: from a gitignored env file in Docker Compose and a Secret in k3d |
-| Startup | Both services refuse to start if the token is missing or shorter than 43 characters. Auth also refuses to start if `INTERNAL_GRPC_TOKEN_PREVIOUS` is set and shorter than 43 characters |
+| Startup | Both services refuse to start if the token is missing or shorter than 43 characters. Auth also refuses to start if `INTERNAL_GRPC_TOKEN_PREVIOUS` is non-empty and shorter than 43 characters. An empty value is treated as unset: it's ignored and never matches |
 | Check | Constant-time comparison |
 | Failure | gRPC `UNAUTHENTICATED` |
 | Caller behavior | The todo service treats that failure as its own misconfiguration: it logs it and returns 503 `unavailable`, never 401, to the user |
 | Exempt | `grpc.health.v1.Health`, if it's served |
 | Logging | The metadata value is never logged or added to traces |
-| Rotation | Auth also accepts `INTERNAL_GRPC_TOKEN_PREVIOUS`. An unset or empty value is ignored and never matches. See [Token rotation](#token-rotation) |
+| Rotation | Auth also accepts `INTERNAL_GRPC_TOKEN_PREVIOUS`. A non-empty value shorter than 43 characters stops auth from starting. An empty value is treated as unset: it's ignored and never matches. See [Token rotation](#token-rotation) |
 | Exposure | Port `:9091` is never routed by Traefik or published outside the Compose network or cluster |
 
 ## Token rotation
