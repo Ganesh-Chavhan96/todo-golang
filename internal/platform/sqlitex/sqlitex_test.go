@@ -265,3 +265,41 @@ func TestParseTimeRejects(t *testing.T) {
 		}
 	}
 }
+
+// A writer transaction must hold the write lock from the start, before its
+// first statement, so that it can't fail later when it upgrades from a read.
+func TestWriterTxIsImmediate(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "lock.db")
+	db, err := sqlitex.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// A second connection with no busy timeout, so a held lock fails at once.
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	other.SetMaxOpenConns(1)
+
+	tx, err := db.Write.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err == nil {
+		t.Fatal("a second writer started during a writer transaction")
+	} else if !strings.Contains(err.Error(), "SQLITE_BUSY") {
+		t.Fatalf("error = %v, want SQLITE_BUSY", err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Errorf("the lock is still held after rollback: %v", err)
+	}
+}
