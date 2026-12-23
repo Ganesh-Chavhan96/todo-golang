@@ -12,7 +12,7 @@ Table users {
   email text [not null, unique, note: 'COLLATE NOCASE (ASCII case only)']
   username text [not null, unique, note: 'COLLATE NOCASE (ASCII case only)']
   password_hash text [not null]
-  display_name text [not null, default: '']
+  display_name text [not null]
   created_at text [not null]
   updated_at text [not null]
 }

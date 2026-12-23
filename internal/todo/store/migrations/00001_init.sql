@@ -27,6 +27,7 @@ CREATE TABLE project_members (
 
 CREATE INDEX idx_project_members_list ON project_members (project_id, joined_at, user_id);
 CREATE INDEX idx_project_members_user ON project_members (user_id, project_id);
+CREATE UNIQUE INDEX uq_project_members_owner ON project_members (project_id) WHERE role = 'owner';
 
 CREATE TABLE invitations (
     id           TEXT NOT NULL PRIMARY KEY,

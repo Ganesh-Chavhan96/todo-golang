@@ -38,6 +38,7 @@ Table project_members {
     (project_id, user_id) [pk]
     (project_id, joined_at, user_id) [name: 'idx_project_members_list']
     (user_id, project_id) [name: 'idx_project_members_user']
+    project_id [unique, name: 'uq_project_members_owner', note: "partial: WHERE role = 'owner'"]
   }
 }
 

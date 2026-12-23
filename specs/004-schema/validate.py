@@ -84,10 +84,10 @@ def parity(service, db):
 
 
 def auth_rules(db):
-    user = "INSERT INTO users (id,email,username,password_hash,created_at,updated_at) VALUES"
-    accepts(db, f"{user} ('u1','a@x.io','Alice','h','t','t')", "auth: insert user")
-    rejects(db, f"{user} ('u2','A@X.IO','bob','h','t','t')", "auth: email unique ignoring case")
-    rejects(db, f"{user} ('u3','c@x.io','ALICE','h','t','t')", "auth: username unique ignoring case")
+    user = "INSERT INTO users (id,email,username,password_hash,display_name,created_at,updated_at) VALUES"
+    accepts(db, f"{user} ('u1','a@x.io','Alice','h','n','t','t')", "auth: insert user")
+    rejects(db, f"{user} ('u2','A@X.IO','bob','h','n','t','t')", "auth: email unique ignoring case")
+    rejects(db, f"{user} ('u3','c@x.io','ALICE','h','n','t','t')", "auth: username unique ignoring case")
     token = "INSERT INTO refresh_tokens (id,user_id,family_id,token_hash,expires_at,created_at) VALUES"
     accepts(db, f"{token} ('r1','u1','f','h1','t','t')", "auth: insert token")
     accepts(db, f"{token} ('r2','u1','f','h2','t','t')", "auth: insert rotated token")
