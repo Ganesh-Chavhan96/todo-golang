@@ -15,15 +15,21 @@ info:
     | `forbidden` | 403 (not used by this API) |
     | `not_found` | 404 |
     | `conflict` | 409 |
+    | `payload_too_large` | 413 |
     | `rate_limited` | 429 |
     | `internal` | 500 |
     | `unavailable` | 503 |
 
     Request bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all return 400 `validation_failed`.
+    A request body can be at most 64 KiB (65,536 bytes). A larger one returns 413 `payload_too_large`.
 
     Authenticated requests are limited per user (20 per second, burst 40). Login is limited per account
     (5 per minute) and per IP address (20 per minute). Limits are configurable and fail open.
     Token revocation checks fail closed with 503.
+
+    Every response the rate limiter evaluated carries the `RateLimit-*` headers, including error responses.
+    Responses it didn't evaluate, such as when it fails open, don't. For login, which has two limits (per account
+    and per IP address), the headers report the bucket with the fewest remaining tokens.
   license:
     name: Proprietary
     url: https://github.com/Ganesh-Chavhan96/todo-golang
@@ -78,6 +84,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '500':
           $ref: '#/components/responses/Internal'
         '503':
@@ -139,6 +147,8 @@ paths:
                   message: invalid credentials
                   request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
                   details: []
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -180,6 +190,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '500':
           $ref: '#/components/responses/Internal'
         '503':
@@ -216,6 +228,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -297,6 +311,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '409':
           $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -338,6 +354,8 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -437,33 +455,32 @@ components:
 
   headers:
     RetryAfter:
-      description: Seconds to wait before trying again
-      schema:
-        type: integer
-        minimum: 1
+      description: Seconds to wait before retrying, rounded up.
+      schema: { type: integer, minimum: 1 }
       example: 12
     RateLimitLimit:
-      description: Requests allowed in the current window
-      schema:
-        type: integer
-        minimum: 1
+      description: Requests allowed in a burst (bucket size).
+      schema: { type: integer, minimum: 1 }
       example: 5
     RateLimitRemaining:
-      description: Requests left
-      schema:
-        type: integer
-        minimum: 0
+      description: Requests left.
+      schema: { type: integer, minimum: 0 }
       example: 0
     RateLimitReset:
-      description: Seconds until the allowance is restored
-      schema:
-        type: integer
-        minimum: 0
+      description: Seconds until the limit is full again.
+      schema: { type: integer, minimum: 0 }
       example: 12
 
   responses:
     ValidationFailed:
       description: A field or the body is invalid
+      headers:
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
       content:
         application/json:
           schema:
@@ -490,6 +507,13 @@ components:
               details: []
     Conflict:
       description: The email or username is already taken, ignoring case
+      headers:
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
       content:
         application/json:
           schema:
@@ -523,8 +547,34 @@ components:
               message: too many requests
               request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
               details: []
+    PayloadTooLarge:
+      description: The request body is larger than 64 KiB (`payload_too_large`).
+      headers:
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: payload_too_large
+              message: the request body is too large
+              request_id: 01928c7e-7000-7a11-8b22-3c4d5e6f7a8b
+              details: []
     Internal:
       description: Unexpected failure
+      headers:
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
       content:
         application/json:
           schema:
@@ -537,6 +587,13 @@ components:
               details: []
     Unavailable:
       description: A dependency the request needs isn't available
+      headers:
+        RateLimit-Limit:
+          $ref: '#/components/headers/RateLimitLimit'
+        RateLimit-Remaining:
+          $ref: '#/components/headers/RateLimitRemaining'
+        RateLimit-Reset:
+          $ref: '#/components/headers/RateLimitReset'
       content:
         application/json:
           schema:
@@ -568,7 +625,8 @@ components:
       maxLength: 32
     DisplayName:
       type: string
-      pattern: '^\S(.*\S)?$'
+      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
+      pattern: '\S'
       minLength: 1
       maxLength: 64
     NewPassword:
@@ -600,7 +658,7 @@ components:
         password:
           $ref: '#/components/schemas/NewPassword'
         display_name:
-          description: Defaults to the username when omitted
+          description: Optional. Set to the username when omitted. A value sent is trimmed and can't be blank.
           allOf:
             - $ref: '#/components/schemas/DisplayName'
     LoginRequest:
@@ -738,6 +796,7 @@ components:
                 - forbidden
                 - not_found
                 - conflict
+                - payload_too_large
                 - invalid_cursor
                 - rate_limited
                 - unavailable

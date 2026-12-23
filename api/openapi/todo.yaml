@@ -2,16 +2,23 @@ openapi: 3.0.3
 info:
   title: Todo service API
   version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://github.com/Ganesh-Chavhan96/todo-golang
   description: |
     REST contract of the todo service.
 
     **Authentication.** Every operation needs a bearer JWT from the auth service, except `/healthz`, `/readyz` and `/metrics`.
 
     **Roles.** Roles are per project: owner or collaborator. A non-member gets 404 `not_found`, so the project isn't revealed.
-    A member who lacks the role gets 403 `forbidden`. Authorization runs before state checks.
+    A member who lacks the role gets 403 `forbidden`.
+
+    **Error precedence.** A non-member gets 404 first, then a member who lacks the role gets 403, and only then does
+    the resource state return 404 or 409.
 
     **Request bodies.** Bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all
-    return 400 `validation_failed`.
+    return 400 `validation_failed`. A body can be at most 64 KiB (65,536 bytes). A larger one returns 413
+    `payload_too_large`.
 
     **Trashed state.** A trashed project and everything in it returns 404 `not_found`: its board, todos, subtasks,
     todo trash, activity, members and invitations. The exceptions are:
@@ -29,7 +36,9 @@ info:
     `next_cursor` is null on the last page. A cursor is opaque, signed and bound to the filters and sort it was issued for.
     Reusing it with different ones gets 400 `invalid_cursor`.
 
-    **Rate limits.** Limits apply per user. Responses carry `RateLimit-*` headers, and a limited request gets 429 with `Retry-After`.
+    **Rate limits.** Limits apply per user, and a limited request gets 429 with `Retry-After`. Every response the rate
+    limiter evaluated carries the `RateLimit-*` headers, including error responses. Responses it didn't evaluate,
+    such as 401 or when it fails open, don't.
 
     **IDs and times.** IDs are UUIDv7 strings. Times are RFC 3339 in UTC.
 servers:
@@ -92,6 +101,7 @@ paths:
         '201': { $ref: '#/components/responses/ProjectCreated' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -132,6 +142,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -281,6 +292,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -422,6 +434,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -451,7 +464,7 @@ paths:
       summary: Edit a todo
       description: |
         Changes only the fields sent. Send `null` to clear `due_date` or `assignee_id`. This operation can't change
-        status or order: use the move operation.
+        status or order: use the move operation. An assignee who isn't a project member gets 400.
 
         `version` is required and must be the version last read. A stale version gets 409 `conflict`. Read the
         todo again and retry.
@@ -468,6 +481,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -524,6 +538,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -568,6 +583,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -593,6 +609,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -643,6 +660,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -839,7 +857,7 @@ paths:
               example: |
                 # HELP http_requests_total Total HTTP requests.
                 # TYPE http_requests_total counter
-                http_requests_total{method="GET",status="200"} 42
+                http_requests_total{method="GET",code="200"} 42
         '500': { $ref: '#/components/responses/Internal' }
 
 components:
@@ -941,9 +959,13 @@ components:
       example: due_date
 
   headers:
+    RetryAfter:
+      description: Seconds to wait before retrying, rounded up.
+      schema: { type: integer, minimum: 1 }
+      example: 1
     RateLimitLimit:
-      description: Requests allowed in the current window (burst size).
-      schema: { type: integer, minimum: 0 }
+      description: Requests allowed in a burst (bucket size).
+      schema: { type: integer, minimum: 1 }
       example: 40
     RateLimitRemaining:
       description: Requests left.
@@ -951,10 +973,6 @@ components:
       example: 39
     RateLimitReset:
       description: Seconds until the limit is full again.
-      schema: { type: integer, minimum: 0 }
-      example: 1
-    RetryAfter:
-      description: Seconds to wait before retrying.
       schema: { type: integer, minimum: 0 }
       example: 1
 
@@ -1068,6 +1086,7 @@ components:
           schema: { $ref: '#/components/schemas/Health' }
     BadRequest:
       description: The request is invalid (`validation_failed`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1075,6 +1094,7 @@ components:
             validationFailed: { $ref: '#/components/examples/ValidationFailed' }
     BadListRequest:
       description: A parameter is invalid (`validation_failed`) or the cursor is (`invalid_cursor`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1090,6 +1110,7 @@ components:
             unauthenticated: { $ref: '#/components/examples/Unauthenticated' }
     Forbidden:
       description: The caller is a member but lacks the role (`forbidden`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1097,6 +1118,7 @@ components:
             forbidden: { $ref: '#/components/examples/Forbidden' }
     NotFound:
       description: The resource doesn't exist, or the caller can't see it (`not_found`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1104,6 +1126,7 @@ components:
             notFound: { $ref: '#/components/examples/NotFound' }
     Conflict:
       description: The request clashes with the current state (`conflict`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1121,8 +1144,17 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
           examples:
             rateLimited: { $ref: '#/components/examples/RateLimited' }
+    PayloadTooLarge:
+      description: The request body is larger than 64 KiB (`payload_too_large`).
+      headers: *rateLimitHeaders
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            payloadTooLarge: { $ref: '#/components/examples/PayloadTooLarge' }
     Internal:
       description: Unexpected error (`internal`).
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1130,6 +1162,7 @@ components:
             internal: { $ref: '#/components/examples/Internal' }
     Unavailable:
       description: A required dependency is down (`unavailable`). Revocation checks fail closed.
+      headers: *rateLimitHeaders
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1178,6 +1211,13 @@ components:
         error:
           code: conflict
           message: The resource was changed or isn't in a state that allows this.
+          request_id: 01932a6b-7c00-7000-8000-0000000000f1
+          details: []
+    PayloadTooLarge:
+      value:
+        error:
+          code: payload_too_large
+          message: The request body is too large.
           request_id: 01932a6b-7c00-7000-8000-0000000000f1
           details: []
     RateLimited:
@@ -1251,6 +1291,7 @@ components:
                 - forbidden
                 - not_found
                 - conflict
+                - payload_too_large
                 - invalid_cursor
                 - rate_limited
                 - unavailable
@@ -1277,6 +1318,8 @@ components:
       type: string
       minLength: 1
       maxLength: 100
+      pattern: '\S'
+      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
       example: Learning
     ProjectDescription:
       type: string
@@ -1377,6 +1420,8 @@ components:
       type: string
       minLength: 1
       maxLength: 200
+      pattern: '\S'
+      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
       example: Learn Go
     TodoDescription:
       type: string
@@ -1502,6 +1547,8 @@ components:
       type: string
       minLength: 1
       maxLength: 200
+      pattern: '\S'
+      description: Leading and trailing spaces are trimmed. Needs at least one non-space character.
       example: Goroutines
     SubtaskCreate:
       type: object
