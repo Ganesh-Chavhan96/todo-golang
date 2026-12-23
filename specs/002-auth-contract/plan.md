@@ -22,7 +22,7 @@ Write the auth service contracts by hand: an OpenAPI 3.0.3 document for REST, a 
 
 **Performance goals and scale**: N/A beyond the limits in design section 5
 
-**Constraints**: no `go.mod` yet. The module path is assumed to be `github.com/Ganesh-Chavhan96/todo-golang`
+**Constraints**: no `go.mod` yet. The module path is `github.com/Ganesh-Chavhan96/todo-golang`
 
 ## Constitution check
 
