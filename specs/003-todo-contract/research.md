@@ -24,3 +24,8 @@ The design fixes the endpoints, errors, cursor, rate limits and events. These de
 | 18 | A move raises the moved todo's `version`. Neighbor renumbering and subtask changes raise none (D5) | Only changes to the todo itself make an edit stale | Raise on every related change |
 | 19 | A trashed project and its contents are 404, including permanent delete of one of its todos. Restoring such a todo is 409 | The project is the unit to restore or delete | 409 everywhere |
 | 20 | A pending invitation past `expires_at` is reported as `expired` and doesn't block a re-invite (issue #20) | Status reflects what the invitee can do | Report `pending` until a job updates it |
+| 21 | The invitee's inbox still lists a trashed project's cancelled invitations, and accepting or declining one is 409 | The invitee can see what happened to the invitation | Hide them and return 404 |
+| 22 | Authorization runs before state checks, so a collaborator restoring a todo of a trashed project gets 403 and the owner 409 | State is disclosed only to callers who may act | State checks first |
+| 23 | Trashing or restoring a todo leaves `version` unchanged | Neither changes the todo's content | Raise on both |
+| 24 | `responded_at` is set on accept, decline and cancel, and stays null while pending and on expiry | Expiry isn't an action by anyone | Set it on expiry too |
+| 25 | A `limit` below 1 or above 100 is 400 `validation_failed`, never clamped | A silently changed page size hides client errors | Clamp to the range |

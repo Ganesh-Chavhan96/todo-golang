@@ -8,17 +8,24 @@ info:
     **Authentication.** Every operation needs a bearer JWT from the auth service, except `/healthz`, `/readyz` and `/metrics`.
 
     **Roles.** Roles are per project: owner or collaborator. A non-member gets 404 `not_found`, so the project isn't revealed.
-    A member who lacks the role gets 403 `forbidden`.
+    A member who lacks the role gets 403 `forbidden`. Authorization runs before state checks.
 
     **Request bodies.** Bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all
     return 400 `validation_failed`.
 
     **Trashed state.** A trashed project and everything in it returns 404 `not_found`: its board, todos, subtasks,
-    todo trash, activity, members and invitations. The exceptions are the `/api/v1/trash/projects` endpoints, and
-    restoring a todo whose project is trashed, which returns 409 `conflict`. Editing, moving or deleting a trashed
-    todo, and any operation on its subtasks, returns 404.
+    todo trash, activity, members and invitations. The exceptions are:
+
+    - The `/api/v1/trash/projects` endpoints.
+    - Restoring a todo whose project is trashed: the owner gets 409 `conflict`, and a collaborator gets 403
+      `forbidden`.
+    - The invitee's inbox (`GET /api/v1/invitations`), which still lists the cancelled invitations with status
+      `cancelled`. Accepting or declining one returns 409 `conflict`, because it isn't pending.
+
+    Editing, moving or deleting a trashed todo, and any operation on its subtasks, returns 404.
 
     **Pagination.** Every list takes `cursor` and `limit` (default 25, maximum 100) and returns `items` and `next_cursor`.
+    A `limit` below 1 or above 100 returns 400 `validation_failed`. It's never clamped.
     `next_cursor` is null on the last page. A cursor is opaque, signed and bound to the filters and sort it was issued for.
     Reusing it with different ones gets 400 `invalid_cursor`.
 
@@ -309,7 +316,8 @@ paths:
       summary: List my invitations (inbox)
       description: |
         Lists invitations sent to the caller, of every status, newest first. A pending invitation past
-        `expires_at` is reported as `expired`.
+        `expires_at` is reported as `expired`. Invitations cancelled because their project was trashed are still
+        listed, with status `cancelled`.
 
         Roles: any signed-in user. Only the caller's own invitations are returned.
       parameters:
@@ -331,7 +339,8 @@ paths:
       operationId: acceptInvitation
       summary: Accept an invitation
       description: |
-        Makes the caller a collaborator. An invitation that isn't pending, including an expired one, gets 409.
+        Makes the caller a collaborator. An invitation that isn't pending, including an expired one or one cancelled
+        because its project was trashed, gets 409.
 
         Roles: the invitee 200. Anyone else 404.
       responses:
@@ -352,7 +361,8 @@ paths:
       operationId: declineInvitation
       summary: Decline an invitation
       description: |
-        Sets the status to `declined`. An invitation that isn't pending, including an expired one, gets 409.
+        Sets the status to `declined`. An invitation that isn't pending, including an expired one or one cancelled
+        because its project was trashed, gets 409.
 
         Roles: the invitee 200. Anyone else 404.
       responses:
@@ -669,7 +679,9 @@ paths:
       summary: Restore a todo from trash
       description: |
         A todo that isn't in the trash gets 404. A todo whose project is in the trash gets 409: restore the
-        project instead.
+        project instead. Authorization runs before state checks, so a collaborator gets 403, not 409.
+
+        Restoring leaves the todo's `version` unchanged.
 
         Roles: owner 200. Collaborator 403. Non-member 404.
       responses:
@@ -883,7 +895,7 @@ components:
     Limit:
       name: limit
       in: query
-      description: Page size.
+      description: Page size. A value below 1 or above 100 returns 400 `validation_failed` and is never clamped.
       schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
       example: 25
     StatusFilter:
@@ -1356,7 +1368,9 @@ components:
           format: date-time
           pattern: 'Z$'
           nullable: true
-          description: Null while pending.
+          description: |
+            Set when the invitation is accepted, declined or cancelled. Null while it's pending, and stays null when it
+            expires.
           example: null
 
     TodoTitle:
@@ -1388,7 +1402,8 @@ components:
       minimum: 1
       description: |
         Optimistic concurrency version of a todo. It rises when the todo is edited, moved or unassigned because its
-        assignee left the project. Subtask changes and renumbering of neighbors don't raise it.
+        assignee left the project. Trashing or restoring the todo, subtask changes and renumbering of neighbors don't
+        raise it.
       example: 3
     TodoCreate:
       type: object
