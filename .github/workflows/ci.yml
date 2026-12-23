@@ -1,0 +1,194 @@
+name: ci
+
+on:
+  pull_request:
+    # "edited" re-runs the PR title check when the title changes.
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.find.outputs.go }}
+      proto: ${{ steps.find.outputs.proto }}
+      openapi: ${{ steps.find.outputs.openapi }}
+      web: ${{ steps.find.outputs.web }}
+      docker: ${{ steps.find.outputs.docker }}
+      dockerfiles: ${{ steps.find.outputs.dockerfiles }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Find the inputs for each job
+        id: find
+        run: |
+          report() {
+            echo "$1=$2" >> "$GITHUB_OUTPUT"
+            if [ "$2" = false ]; then
+              echo "::notice title=$1 job skipped::No $3 found."
+            fi
+          }
+          has() {
+            if [ -n "$(git ls-files -- "$@")" ]; then echo true; else echo false; fi
+          }
+
+          report go "$(has go.mod)" "go.mod"
+          report proto "$(has ':(glob)api/proto/**/*.proto')" ".proto files under api/proto"
+          report openapi "$(has ':(glob)api/openapi/*.yaml')" "api/openapi/*.yaml"
+          report web "$(has web/package.json)" "web/package.json"
+
+          # The build context is the Dockerfile's directory if it is a Go module
+          # or an npm package, and the repository root otherwise.
+          files=$(git ls-files | grep -E '(^|/)(Dockerfile(\.[^/]+)?|[^/]+\.Dockerfile)$' || true)
+          dockerfiles=$(printf '%s\n' "$files" | while read -r file; do
+            [ -n "$file" ] || continue
+            dir=$(dirname "$file")
+            context=.
+            if [ -f "$dir/go.mod" ] || [ -f "$dir/package.json" ]; then context=$dir; fi
+            jq -cn --arg file "$file" --arg context "$context" '{file: $file, context: $context}'
+          done | jq -cs .)
+          echo "dockerfiles=$dockerfiles" >> "$GITHUB_OUTPUT"
+          if [ "$dockerfiles" = "[]" ]; then
+            report docker false "Dockerfile"
+          else
+            report docker true "Dockerfile"
+          fi
+
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@v6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  go:
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16
+      - run: go test -race -count=1 ./...
+        env:
+          CGO_ENABLED: "1"
+
+  proto:
+    needs: detect
+    if: needs.detect.outputs.proto == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # buf.yaml may sit at the repository root or in api/proto. The breaking
+      # check is skipped while the base branch has no .proto files.
+      - name: Locate the buf module
+        id: buf
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -f buf.yaml ]; then
+            input=.
+            against=".git#commit=$BASE_SHA"
+          else
+            input=api/proto
+            against=".git#commit=$BASE_SHA,subdir=api/proto"
+          fi
+          breaking=false
+          if [ -n "$BASE_SHA" ]; then
+            if git ls-tree -r --name-only "$BASE_SHA" -- api/proto | grep -q '\.proto$'; then
+              breaking=true
+            else
+              echo "::notice title=buf breaking check skipped::The base branch has no .proto files."
+            fi
+          fi
+          {
+            echo "input=$input"
+            echo "against=$against"
+            echo "breaking=$breaking"
+          } >> "$GITHUB_OUTPUT"
+      - uses: bufbuild/buf-action@v1
+        with:
+          version: 1.76.0
+          input: ${{ steps.buf.outputs.input }}
+          lint: true
+          format: false
+          breaking: ${{ steps.buf.outputs.breaking }}
+          breaking_against: ${{ steps.buf.outputs.against }}
+          push: false
+          archive: false
+          pr_comment: false
+
+  openapi:
+    needs: detect
+    if: needs.detect.outputs.openapi == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
+
+  web:
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  docker:
+    needs: detect
+    if: needs.detect.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.detect.outputs.dockerfiles) }}
+    name: docker (${{ matrix.file }})
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
