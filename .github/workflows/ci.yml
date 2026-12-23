@@ -88,22 +88,28 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
-      # Starts with the default config. Service containers start before checkout,
-      # so loading queue definitions from a file in the repository (S2-4/S2-5)
-      # needs a "docker run" step instead.
-      elasticmq:
-        image: softwaremill/elasticmq-native:1.7.1
-        ports:
-          - 9324:9324
-        options: >-
-          --health-cmd "nc -z localhost 9324"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # ElasticMQ loads its queues from a file in the repository. Service
+      # containers start before checkout, so it runs as a step instead.
+      - name: Start ElasticMQ
+        run: |
+          docker run -d --name elasticmq -p 9324:9324 \
+            -v "$GITHUB_WORKSPACE/deploy/compose/elasticmq.conf:/opt/elasticmq.conf:ro" \
+            softwaremill/elasticmq-native:1.7.1
+          for _ in $(seq 1 30); do
+            if queues=$(curl -fsS --max-time 2 'http://localhost:9324/?Action=ListQueues') &&
+              grep -q '/todo-events.fifo<' <<< "$queues" &&
+              grep -q '/todo-events-dlq.fifo<' <<< "$queues"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::ElasticMQ did not start with both queues."
+          docker logs elasticmq
+          exit 1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod

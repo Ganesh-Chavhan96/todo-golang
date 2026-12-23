@@ -1,6 +1,6 @@
 # Phase 2 design
 
-Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
 
 ## Contents
 
@@ -35,6 +35,8 @@ Tokens:
 | Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL equal to the token's remaining life |
 | Password change | Revokes all other refresh token families of the user; the current session is kept |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
+| JWT library | `github.com/golang-jwt/jwt/v5` v5.4.0 |
+| Verification | EdDSA only. `iss`, `aud`, `exp`, `iat`, `sub`, `sid` and `jti` are required, with a 30 s leeway |
 
 ### Todo service
 
@@ -76,8 +78,16 @@ Valkey holds 3 things:
 
 - Traefik routes as in the [requirements](../requirements/requirements-v1.md#routing-traefik)
 - Swagger UI is embedded in each service: auth serves it at `/docs/auth/` and todo at `/docs/todo/`. `/docs` redirects to `/docs/todo/`
-- OTel SDK → OTel Collector → Zipkin and Prometheus
-- HTTP metrics use the label `code` for the status code
+- Traces: services → OTLP gRPC → OTel Collector → Zipkin. The Collector handles traces only
+- Metrics: each service serves `/metrics` with the OTel SDK Prometheus exporter, and Prometheus scrapes `auth:8081` and `todo:8082` directly
+- HTTP metrics use the label `code` for the status code. The metrics are listed in [HTTP conventions](#http-conventions)
+
+| Module | Version |
+|---|---|
+| `go.opentelemetry.io/otel/sdk` | v1.48.0 |
+| `otelhttp` (traces only) | v0.73.0 |
+| `go.opentelemetry.io/otel/exporters/prometheus` | v0.70.0 |
+| `github.com/prometheus/client_golang` | v1.25.0 |
 
 ## 2. Repo layout
 
@@ -184,6 +194,28 @@ All errors use one JSON shape:
 | `unavailable` | 503 | |
 | `internal` | 500 | |
 
+### HTTP conventions
+
+| Item | Rule |
+|---|---|
+| Router | The standard library `ServeMux`. The metric `route` label is `r.Pattern` |
+| Request ID | Header `X-Request-ID`. An inbound value is kept if it matches `^[A-Za-z0-9._-]{1,64}$`, and replaced by a UUIDv7 otherwise. The response echoes it |
+| Client IP | `RemoteAddr` when `TRUSTED_PROXIES` is empty. Otherwise the rightmost `X-Forwarded-For` address that isn't in a trusted CIDR |
+| Timeouts | Read header 5 s, read 10 s, write 30 s, idle 60 s and handler deadline 10 s |
+
+Metrics:
+
+| Metric | Labels |
+|---|---|
+| `http_requests_total` | `method`, `route`, `code` |
+| `http_request_duration_seconds` | `method`, `route` |
+| `ratelimit_fail_open_total` | `limiter` |
+| `authn_revocation_errors_total` | None |
+
+Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server. How the services start while Valkey is down is decided in S3 ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)).
+
+Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. Redacting secrets in the config structs is tracked in [#60](https://github.com/Ganesh-Chavhan96/todo-golang/issues/60).
+
 ### Cursor
 
 - Format: `base64url(JSON{v,sort,fh,keys}) "." base64url(HMAC-SHA256)`, checked with `hmac.Equal`
@@ -199,6 +231,7 @@ Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL
 - A limited request gets 429 with `Retry-After`, which is at least 1 second (rounded up)
 - `RateLimit-*` headers are sent on every response the limiter evaluated, including errors. `RateLimit-Limit` is at least 1
 - For login, the headers report the bucket with the fewest remaining tokens
+- The per-user API limiter runs after authentication, so a 401 from authentication has no `RateLimit-*` headers. A 401 from login has them
 
 | Limit | Key | Value |
 |---|---|---|
@@ -229,6 +262,7 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 | `GRPC_ADDR` | auth | `:9091` | gRPC listen address |
 | `DB_PATH` | Both | auth `/data/auth.db`, todo `/data/todo.db` | SQLite database file |
 | `VALKEY_ADDR` | Both | `valkey:6379` | Valkey address |
+| `TRUSTED_PROXIES` | Both | Empty | Comma-separated CIDR list of proxies whose `X-Forwarded-For` is trusted |
 | `LOG_LEVEL` | Both | `info` | Log level |
 | `LOG_FORMAT` | Both | `json` | `json` or `text` |
 | `SHUTDOWN_TIMEOUT` | Both | `15s` | Time limit for graceful shutdown |
@@ -300,6 +334,8 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 - No LocalStack, no account and no auth token
 - Queues are defined in the ElasticMQ config
 - Whether to persist messages is decided in S2-5. The SQS SDK smoke test there covers FIFO, the queue URL format and the JSON protocol
+- Docker Compose and CI load the queues from `deploy/compose/elasticmq.conf`
+- Docker Compose has the infrastructure only. S3 and S4 add the `auth` and `todo` services with their Dockerfiles, and S7 adds the frontend. See the [Compose README](../../deploy/compose/README.md)
 
 ## 8. Work items
 
@@ -347,7 +383,7 @@ Go tests are split by build tag:
 | Build tag | Tests |
 |---|---|
 | None | Unit tests |
-| `integration` | Tests that need Valkey or ElasticMQ. CI provides both as service containers |
+| `integration` | Tests that need Valkey or ElasticMQ. CI runs Valkey as a service container and ElasticMQ in a `docker run` step |
 | `e2e` | godog black-box tests, run only from S8 |
 
 Each stage has an acceptance check from the approved plan, for example: lint passes, migrations apply, Gherkin passes, cursor tests show no duplicate or skipped records, and the load test runs at least 1,000,000 requests.

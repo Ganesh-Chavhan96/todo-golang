@@ -18,3 +18,7 @@ coverage.*
 *.coverprofile
 *.coverage
 *.out
+
+# Local secrets written by cmd/devsecrets.
+deploy/compose/.env
+deploy/compose/secrets/

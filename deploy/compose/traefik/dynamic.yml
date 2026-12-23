@@ -1,0 +1,56 @@
+# Routes from the requirements. A higher priority wins. /healthz and /metrics
+# of the services aren't routed.
+http:
+  routers:
+    api-auth:
+      rule: Path(`/api/v1/auth`) || PathPrefix(`/api/v1/auth/`)
+      priority: 100
+      entryPoints: [web]
+      service: auth
+    api-todo:
+      rule: Path(`/api/v1`) || PathPrefix(`/api/v1/`)
+      priority: 90
+      entryPoints: [web]
+      service: todo
+    docs-redirect:
+      rule: Path(`/docs`)
+      priority: 80
+      entryPoints: [web]
+      middlewares: [docs-redirect]
+      service: noop@internal
+    docs-auth:
+      rule: Path(`/docs/auth`) || PathPrefix(`/docs/auth/`)
+      priority: 70
+      entryPoints: [web]
+      service: auth
+    docs-todo:
+      rule: Path(`/docs/todo`) || PathPrefix(`/docs/todo/`)
+      priority: 60
+      entryPoints: [web]
+      service: todo
+    frontend:
+      rule: PathPrefix(`/`)
+      priority: 1
+      entryPoints: [web]
+      service: web
+
+  middlewares:
+    docs-redirect:
+      redirectRegex:
+        regex: ^(https?://[^/]+)/docs(\?.*)?$
+        replacement: ${1}/docs/todo/${2}
+
+  services:
+    auth:
+      loadBalancer:
+        servers:
+          - url: http://auth:8081
+    todo:
+      loadBalancer:
+        servers:
+          - url: http://todo:8082
+    # The frontend doesn't exist yet. S7 provides it as "web" on port 5173.
+    web:
+      loadBalancer:
+        servers:
+          - url: http://web:5173
