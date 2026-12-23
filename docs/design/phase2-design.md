@@ -200,7 +200,7 @@ All errors use one JSON shape:
 |---|---|
 | Router | The standard library `ServeMux`. The metric `route` label is `r.Pattern` |
 | Request ID | Header `X-Request-ID`. An inbound value is kept if it matches `^[A-Za-z0-9._-]{1,64}$`, and replaced by a UUIDv7 otherwise. The response echoes it |
-| Client IP | `RemoteAddr` when `TRUSTED_PROXIES` is empty. Otherwise the rightmost `X-Forwarded-For` address that isn't in a trusted CIDR |
+| Client IP | `RemoteAddr`, unless it is in a `TRUSTED_PROXIES` CIDR. Then the rightmost `X-Forwarded-For` address that isn't trusted, or `RemoteAddr` if there is none or an entry read isn't an IP address |
 | Timeouts | Read header 5 s, read 10 s, write 30 s, idle 60 s and handler deadline 10 s |
 
 Metrics:
@@ -214,7 +214,7 @@ Metrics:
 
 Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server. How the services start while Valkey is down is decided in S3 ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)).
 
-Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. Redacting secrets in the config structs is tracked in [#60](https://github.com/Ganesh-Chavhan96/todo-golang/issues/60).
+Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. The config types also log and print without their secrets (`String`, `GoString`, `LogValue`, and `json:"-"` on secret fields).
 
 ### Cursor
 
