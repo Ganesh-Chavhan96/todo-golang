@@ -30,7 +30,7 @@ Tokens:
 |---|---|
 | Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL |
 | Refresh token | Lasts 7 days and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
-| Logout | Puts the access token's `jti` in the Valkey revocation list, with a TTL equal to the token's remaining life |
+| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, with a TTL equal to the token's remaining life |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
 
 ### Todo service
