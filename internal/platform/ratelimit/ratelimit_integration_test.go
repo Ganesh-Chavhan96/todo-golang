@@ -6,6 +6,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
+	"io"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -15,9 +18,13 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/valkeyx"
 )
 
+func valkeyAddr() string {
+	return cmp.Or(os.Getenv("VALKEY_ADDR"), "localhost:6379")
+}
+
 func newClient(t *testing.T) *valkeyx.Client {
 	t.Helper()
-	c, err := valkeyx.New(t.Context(), cmp.Or(os.Getenv("VALKEY_ADDR"), "localhost:6379"))
+	c, err := valkeyx.New(t.Context(), valkeyAddr())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +146,102 @@ func TestFailOpen(t *testing.T) {
 	got := l.Allow(t.Context(), "test:ratelimit:closed", Rule{Rate: 1, Per: time.Second})
 	if got != (Result{Allowed: true}) || calls != 1 {
 		t.Errorf("Allow = %+v with %d hook calls", got, calls)
+	}
+}
+
+// stallingProxy forwards TCP connections to upstream. After stall is called it
+// drops what the clients send, so the server never answers, while the
+// connections stay open and new ones are still accepted.
+func stallingProxy(t *testing.T, upstream string) (addr string, stall, stop func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		stalled atomic.Bool
+		mu      sync.Mutex
+		conns   []net.Conn
+		wg      sync.WaitGroup
+	)
+	wg.Go(func() {
+		for {
+			down, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			up, err := net.Dial("tcp", upstream)
+			if err != nil {
+				t.Error(err)
+				_ = down.Close()
+				return
+			}
+			mu.Lock()
+			conns = append(conns, down, up)
+			mu.Unlock()
+			wg.Go(func() { _, _ = io.Copy(down, up) })
+			wg.Go(func() {
+				buf := make([]byte, 4096)
+				for {
+					n, err := down.Read(buf)
+					if err != nil {
+						return
+					}
+					if !stalled.Load() {
+						if _, err := up.Write(buf[:n]); err != nil {
+							return
+						}
+					}
+				}
+			})
+		}
+	})
+	stop = sync.OnceFunc(func() {
+		_ = ln.Close()
+		mu.Lock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		mu.Unlock()
+		wg.Wait()
+	})
+	t.Cleanup(stop)
+	return ln.Addr().String(), func() { stalled.Store(true) }, stop
+}
+
+func TestFailOpenOnStall(t *testing.T) {
+	addr, stall, stop := stallingProxy(t, valkeyAddr())
+	// The handshake and ping go through before the stall.
+	c, err := valkeyx.New(t.Context(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Cleanups run last first: drop the connections, then close the client.
+	t.Cleanup(c.Close)
+	t.Cleanup(stop)
+	stall()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var calls int
+	l := New(c, OnFailOpen(func(hookCtx context.Context, _ string, err error) {
+		calls++
+		if hookCtx != ctx || !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("hook: caller's context = %t, err = %v", hookCtx == ctx, err)
+		}
+	}))
+	// The second call finds the connection the first one gave up on.
+	for i := range 2 {
+		start := time.Now()
+		got := l.Allow(ctx, "test:ratelimit:stall", Rule{Rate: 1, Per: time.Second})
+		if took := time.Since(start); took >= time.Second {
+			t.Errorf("call %d took %v, want about %v", i+1, took, DefaultTimeout)
+		}
+		if got != (Result{Allowed: true}) || calls != i+1 {
+			t.Errorf("call %d: Allow = %+v with %d hook calls", i+1, got, calls)
+		}
+		if err := ctx.Err(); err != nil {
+			t.Fatalf("call %d: caller's context: %v", i+1, err)
+		}
 	}
 }

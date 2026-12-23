@@ -94,6 +94,21 @@ func TestRule(t *testing.T) {
 	}
 }
 
+func TestWithTimeout(t *testing.T) {
+	if got := New(nil).timeout; got != DefaultTimeout {
+		t.Errorf("timeout = %v, want the default", got)
+	}
+	for in, want := range map[time.Duration]time.Duration{
+		-time.Second: DefaultTimeout,
+		0:            DefaultTimeout,
+		time.Second:  time.Second,
+	} {
+		if got := New(nil, WithTimeout(in)).timeout; got != want {
+			t.Errorf("WithTimeout(%v): timeout = %v, want %v", in, got, want)
+		}
+	}
+}
+
 func TestKeys(t *testing.T) {
 	const hash = "rl:login:acct:b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514"
 	for _, tc := range []struct{ got, want string }{

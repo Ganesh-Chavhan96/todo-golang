@@ -48,6 +48,10 @@ redis.call('PEXPIRE', KEYS[1], math.ceil(reset / 1000) + 1000)
 return {allowed, math.floor(tokens), reset, retry}
 `)
 
+// DefaultTimeout is how long one bucket evaluation may take unless WithTimeout
+// sets another limit.
+const DefaultTimeout = 500 * time.Millisecond
+
 // Rule is a limit of Rate requests Per period, with bursts of up to Burst
 // requests. A Burst of 0 means Rate.
 type Rule struct {
@@ -91,15 +95,28 @@ func OnFailOpen(hook func(ctx context.Context, key string, err error)) Option {
 	return func(l *Limiter) { l.onFailOpen = hook }
 }
 
+// WithTimeout sets how long one bucket evaluation may take before the limiter
+// fails open. A d of 0 or less means DefaultTimeout.
+func WithTimeout(d time.Duration) Option {
+	return func(l *Limiter) {
+		if d <= 0 {
+			d = DefaultTimeout
+		}
+		l.timeout = d
+	}
+}
+
 // Limiter limits requests. It is safe for concurrent use.
 type Limiter struct {
 	client     valkey.Client
+	timeout    time.Duration
 	onFailOpen func(ctx context.Context, key string, err error)
 }
 
-// New returns a Limiter that keeps its buckets in client.
+// New returns a Limiter that keeps its buckets in client. Each call to Allow is
+// limited to DefaultTimeout; see WithTimeout.
 func New(client valkey.Client, opts ...Option) *Limiter {
-	l := &Limiter{client: client, onFailOpen: func(context.Context, string, error) {}}
+	l := &Limiter{client: client, timeout: DefaultTimeout, onFailOpen: func(context.Context, string, error) {}}
 	for _, opt := range opts {
 		opt(l)
 	}
@@ -109,6 +126,11 @@ func New(client valkey.Client, opts ...Option) *Limiter {
 // Allow takes one token from the bucket at key. It returns no error: if the
 // request can't be evaluated, because of Valkey or an invalid rule, it is
 // allowed and the OnFailOpen function gets the cause.
+//
+// Each call has its own time limit, DefaultTimeout unless WithTimeout changed
+// it, so that a stalled Valkey doesn't use up the deadline of ctx. A shorter
+// deadline of ctx still applies. The limit is per bucket: a request checked
+// against two, as a login is, can wait twice as long.
 func (l *Limiter) Allow(ctx context.Context, key string, r Rule) Result {
 	res, err := l.take(ctx, key, r)
 	if err != nil {
@@ -122,6 +144,8 @@ func (l *Limiter) take(ctx context.Context, key string, r Rule) (Result, error) 
 	if err := r.validate(); err != nil {
 		return Result{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, l.timeout)
+	defer cancel()
 	reply, err := script.Exec(ctx, l.client, []string{key}, []string{
 		strconv.Itoa(r.Rate),
 		strconv.FormatInt(r.Per.Microseconds(), 10),
