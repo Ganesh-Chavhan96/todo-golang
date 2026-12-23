@@ -233,6 +233,14 @@ Delivery:
 | Fail-open/closed policy | See [Fail policy](#fail-policy) |
 | Task runner | Taskfile (go-task v3) |
 | Can collaborators view the trash? | Yes, but they can't restore or permanently delete |
+| What does a password change revoke? | All other refresh-token families of the user; the current session is kept. Access tokens carry a `sid` (`family_id`) claim |
+| What happens to the todos of a removed or departed member? | Their todos in that project, including trashed ones, are unassigned, with one `TodoAssigned` each, and the version is bumped |
+| What happens to pending invitations when a project is trashed? | They're cancelled, with one `InviteCancelled` each. Restoring the project doesn't revive them |
+| What bumps a todo's version? | A move does; neighbor renumbering and subtask changes don't. A move takes no version, and `PATCH` can't change the status |
+| Who can list members and project invitations? | Collaborators can list members. Only the owner can list project invitations (collaborators get 403) |
+| What is `due_date`? | A nullable UTC RFC 3339 date-time. A todo is overdue when `due_date` has passed and its status isn't `done` |
+| Go module path | `github.com/Ganesh-Chavhan96/todo-golang` |
+| Do developer-facing stories need Gherkin? | No, they may be checked by scripts and lint instead (constitution 1.1.0) |
 
 ## 7. Queue emulator
 
