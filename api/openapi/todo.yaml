@@ -10,6 +10,14 @@ info:
     **Roles.** Roles are per project: owner or collaborator. A non-member gets 404 `not_found`, so the project isn't revealed.
     A member who lacks the role gets 403 `forbidden`.
 
+    **Request bodies.** Bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all
+    return 400 `validation_failed`.
+
+    **Trashed state.** A trashed project and everything in it returns 404 `not_found`: its board, todos, subtasks,
+    todo trash, activity, members and invitations. The exceptions are the `/api/v1/trash/projects` endpoints, and
+    restoring a todo whose project is trashed, which returns 409 `conflict`. Editing, moving or deleting a trashed
+    todo, and any operation on its subtasks, returns 404.
+
     **Pagination.** Every list takes `cursor` and `limit` (default 25, maximum 100) and returns `items` and `next_cursor`.
     `next_cursor` is null on the last page. A cursor is opaque, signed and bound to the filters and sort it was issued for.
     Reusing it with different ones gets 400 `invalid_cursor`.
@@ -32,7 +40,7 @@ tags:
   - name: Todos
     description: Todos on a project board.
   - name: Subtasks
-    description: Ordered checklist of a todo.
+    description: Ordered checklist of a todo. Adding, editing, moving or deleting a subtask doesn't change the todo's `version`.
   - name: Trash
     description: Trashed todos and projects, purged after 30 days.
   - name: Activity
@@ -125,7 +133,8 @@ paths:
       operationId: deleteProject
       summary: Move a project to trash
       description: |
-        Moves the project and all its todos to trash together.
+        Moves the project and all its todos to trash together. Cancels its pending invitations and emits one
+        `InviteCancelled` event for each.
 
         Roles: owner 204. Collaborator 403. Non-member 404.
       responses:
@@ -172,6 +181,9 @@ paths:
       description: |
         Removing the owner gets 409. A user who isn't a member of the project gets 404.
 
+        Sets `assignee_id` to null on all of the removed user's todos in the project, including trashed ones. Each of those
+        todos gets a `TodoAssigned` event and a new `version`.
+
         Roles: owner 204. Collaborator 403. Non-member 404.
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
@@ -194,6 +206,9 @@ paths:
       description: |
         Removes the caller from the project.
 
+        Sets `assignee_id` to null on all of the caller's todos in the project, including trashed ones. Each of those
+        todos gets a `TodoAssigned` event and a new `version`.
+
         Roles: collaborator 204. Owner 409, because the owner can't leave. Non-member 404.
       responses:
         '204': { $ref: '#/components/responses/NoContent' }
@@ -213,7 +228,8 @@ paths:
       operationId: listProjectInvitations
       summary: List a project's invitations
       description: |
-        Lists invitations of every status, newest first.
+        Lists invitations of every status, newest first. A pending invitation past `expires_at` is reported as
+        `expired`.
 
         Roles: owner 200. Collaborator 403. Non-member 404.
       parameters:
@@ -235,8 +251,8 @@ paths:
       description: |
         Invites a user by email or username. The invitation expires after 7 days.
 
-        An identifier that matches no registered user gets 400. Inviting a member, or a user with a pending
-        invitation, gets 409.
+        An identifier that matches no registered user gets 400. Inviting a member, or a user with an unexpired
+        pending invitation, gets 409.
 
         Roles: owner 201. Collaborator 403. Non-member 404.
       requestBody:
@@ -271,7 +287,8 @@ paths:
       operationId: cancelInvitation
       summary: Cancel a pending invitation
       description: |
-        Sets the status to `cancelled`. An invitation that isn't pending gets 409.
+        Sets the status to `cancelled`. An invitation that isn't pending gets 409. An invitation that belongs to
+        another project gets 404.
 
         Roles: owner 204. Collaborator 403. Non-member 404.
       responses:
@@ -291,7 +308,8 @@ paths:
       operationId: listMyInvitations
       summary: List my invitations (inbox)
       description: |
-        Lists invitations sent to the caller, of every status, newest first.
+        Lists invitations sent to the caller, of every status, newest first. A pending invitation past
+        `expires_at` is reported as `expired`.
 
         Roles: any signed-in user. Only the caller's own invitations are returned.
       parameters:
@@ -422,8 +440,8 @@ paths:
       operationId: updateTodo
       summary: Edit a todo
       description: |
-        Changes only the fields sent. Send `null` to clear `due_date` or `assignee_id`. Use the move operation to
-        change status or order.
+        Changes only the fields sent. Send `null` to clear `due_date` or `assignee_id`. This operation can't change
+        status or order: use the move operation.
 
         `version` is required and must be the version last read. A stale version gets 409 `conflict`. Read the
         todo again and retry.
@@ -467,6 +485,9 @@ paths:
       summary: Move or reorder a todo
       description: |
         Puts the todo in the `status` column. To reorder within a column, send the current status.
+
+        Move takes no `version`, so the last move wins. It raises the moved todo's `version`. Renumbering the other
+        todos in the column doesn't raise theirs.
 
         `before_id` places the todo immediately before that todo, and `after_id` immediately after it. They are
         mutually exclusive: sending both gets 400. With neither, the todo goes to the end of the column. The
@@ -670,7 +691,7 @@ paths:
       operationId: purgeTodo
       summary: Permanently delete a trashed todo
       description: |
-        A todo that isn't in the trash gets 404.
+        A todo that isn't in the trash, or whose project is in the trash, gets 404.
 
         Roles: owner 204. Collaborator 403. Non-member 404.
       responses:
@@ -711,7 +732,8 @@ paths:
       operationId: restoreProject
       summary: Restore a project from trash
       description: |
-        Restores the project and the todos trashed with it. A project that isn't in the trash gets 404.
+        Restores the project and the todos trashed with it. Invitations cancelled when it was trashed stay
+        `cancelled`. A project that isn't in the trash gets 404.
 
         Roles: owner 200. Collaborator 403. Non-member 404.
       responses:
@@ -1364,7 +1386,9 @@ components:
       type: integer
       format: int64
       minimum: 1
-      description: Optimistic concurrency version.
+      description: |
+        Optimistic concurrency version of a todo. It rises when the todo is edited, moved or unassigned because its
+        assignee left the project. Subtask changes and renumbering of neighbors don't raise it.
       example: 3
     TodoCreate:
       type: object

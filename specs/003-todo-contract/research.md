@@ -19,11 +19,8 @@ The design fixes the endpoints, errors, cursor, rate limits and events. These de
 | 13 | Member and invitation responses include username and display name, not email | Email is personal data | IDs only |
 | 14 | Field limits: project name 100, description 2,000; todo title 200, description 5,000; subtask title 200; search text 100 | The design sets no limits | No limits |
 | 15 | Invitation request has one `identifier` field (email or username) | Mirrors the auth `LookupUser` call | Separate fields |
-
-## Not specified
-
-Neither the design nor the contract defines these. Decide them before S4 and S5.
-
-- What happens to a removed or departed member's assigned todos
-- What happens to pending invitations while their project is in the trash
-- Whether a move or a subtask change raises the todo's `version`
+| 16 | Removing a member, or their leaving, unassigns all their todos in the project, trashed ones included, with one `TodoAssigned` event and a new `version` each (D3) | An assignee must be a member | Keep the assignee |
+| 17 | Trashing a project cancels its pending invitations with one `InviteCancelled` each, and restoring doesn't revive them (D4) | A trashed project can't be joined | Keep them pending |
+| 18 | A move raises the moved todo's `version`. Neighbor renumbering and subtask changes raise none (D5) | Only changes to the todo itself make an edit stale | Raise on every related change |
+| 19 | A trashed project and its contents are 404, including permanent delete of one of its todos. Restoring such a todo is 409 | The project is the unit to restore or delete | 409 everywhere |
+| 20 | A pending invitation past `expires_at` is reported as `expired` and doesn't block a re-invite (issue #20) | Status reflects what the invitee can do | Report `pending` until a job updates it |
