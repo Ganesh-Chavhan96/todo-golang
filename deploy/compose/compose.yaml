@@ -1,0 +1,94 @@
+# Local infrastructure. The app services (auth, todo and web) are added in later
+# stages; see README.md.
+name: todo-golang
+
+services:
+  traefik:
+    image: traefik:v3.8.3
+    command:
+      - --global.checknewversion=false
+      - --global.sendanonymoususage=false
+      - --entrypoints.web.address=:8080
+      # Used only by the health check, so it isn't published.
+      - --entrypoints.ping.address=:8082
+      - --ping.entrypoint=ping
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+    ports:
+      - 127.0.0.1:8080:8080
+    volumes:
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8082/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:9.2.2
+    ports:
+      - 127.0.0.1:6379:6379
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.7.1
+    ports:
+      - 127.0.0.1:9324:9324
+    volumes:
+      - ./elasticmq.conf:/opt/elasticmq.conf:ro
+    healthcheck:
+      test: [CMD, nc, -z, 127.0.0.1, "9324"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: [--config=/etc/otelcol/config.yaml]
+    volumes:
+      - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      # The collector image has no shell or HTTP client, so the health check
+      # borrows them from the busybox image (needs Docker 28 or later).
+      - type: image
+        source: busybox:1.37.0-musl
+        target: /busybox
+    depends_on:
+      zipkin:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /busybox/bin/busybox, wget, -q, -O, /dev/null, "http://127.0.0.1:13133/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  zipkin:
+    image: openzipkin/zipkin:3.6.1
+    ports:
+      - 127.0.0.1:9411:9411
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9411/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    ports:
+      - 127.0.0.1:9090:9090
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  valkey-data:
+  prometheus-data:

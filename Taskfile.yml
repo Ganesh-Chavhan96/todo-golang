@@ -1,0 +1,83 @@
+version: '3'
+
+vars:
+  COMPOSE: docker compose -f deploy/compose/compose.yaml
+
+tasks:
+  secrets:
+    desc: Create the local secrets (add "-- -force" to replace them)
+    cmds:
+      - go run ./cmd/devsecrets {{.CLI_ARGS}}
+
+  up:
+    desc: Start the Compose stack and wait until it's healthy
+    cmds:
+      - '{{.COMPOSE}} up -d --wait'
+
+  down:
+    desc: Stop the Compose stack
+    cmds:
+      - '{{.COMPOSE}} down'
+
+  logs:
+    desc: Follow the Compose logs
+    cmds:
+      - '{{.COMPOSE}} logs -f {{.CLI_ARGS}}'
+
+  ps:
+    desc: List the Compose services
+    cmds:
+      - '{{.COMPOSE}} ps'
+
+  build:
+    desc: Build all Go packages
+    cmds:
+      - go build ./...
+
+  fmt:
+    desc: Format the Go code
+    cmds:
+      - golangci-lint fmt
+
+  lint:
+    desc: Lint the Go code
+    cmds:
+      - golangci-lint run --build-tags=integration
+
+  test:
+    desc: Run the unit tests
+    cmds:
+      - go test -count=1 ./...
+
+  test:integration:
+    desc: Run the unit and integration tests (needs "task up")
+    env:
+      VALKEY_ADDR: localhost:6379
+      AWS_ENDPOINT_URL_SQS: http://localhost:9324
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: x
+      AWS_SECRET_ACCESS_KEY: x
+    cmds:
+      - go test -count=1 -tags integration ./...
+
+  test:race:
+    desc: Run the unit tests with the race detector in a Linux container
+    cmds:
+      - >-
+        docker run --rm
+        -v "{{.ROOT_DIR | toSlash}}:/src"
+        -v todo-golang-gomod:/go/pkg/mod
+        -v todo-golang-gocache:/root/.cache/go-build
+        -w /src -e CGO_ENABLED=1
+        golang:1.27 go test -race -count=1 ./...
+
+  proto:
+    desc: Lint the .proto files and generate code
+    cmds:
+      - buf lint
+      - if [ -f buf.gen.yaml ]; then buf generate; fi
+
+  openapi:lint:
+    desc: Lint the OpenAPI specs
+    cmds:
+      - npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml

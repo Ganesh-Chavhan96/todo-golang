@@ -163,7 +163,7 @@ All accepted.
 1. Cursor pagination rules (see [Pagination](#pagination))
 2. Consistent error contract
 3. Rate-limit design doc covering scope, algorithm (token bucket Lua script in Valkey), keys, fail-open/closed policy (see [Resolved questions](#resolved-questions)) and 429 with `Retry-After`
-4. OpenTelemetry SDK → OTel Collector (contrib) → traces to Zipkin and metrics to Prometheus, with trace context propagated across gRPC
+4. OpenTelemetry SDK: traces go through the OTel Collector (contrib) to Zipkin, and Prometheus scrapes metrics from each service's `/metrics`. Trace context is propagated across gRPC
 5. Structured logs with redaction
 6. Resilience: timeouts, bounded pools, graceful shutdown, health and readiness
 7. Concurrency tests
