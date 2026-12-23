@@ -2,6 +2,8 @@
 
 This constitution applies to both services (auth and todo). MUST marks a requirement; SHOULD marks a default that needs a written reason to skip. The product requirements are in `docs/requirements/requirements-v1.md`.
 
+Plans MUST follow the approved design in `docs/design/phase2-design.md` (including its fail policy); deviations require a constitution or design amendment.
+
 ## Core principles
 
 ### 1. Spec first
@@ -82,5 +84,6 @@ Tests are required, not optional. This is a standing, explicit request for test 
 - Amendments MUST be made through a PR that states the reason and the impact, approved by the user. The PR MUST update the version, the amendment date and any affected templates.
 - Versions follow semantic versioning: major for removing or redefining a principle, minor for adding a principle or section, patch for clarifications.
 - Spec Kit event hooks MUST stay disabled.
+- Amendment 1.0.1 (2026-12-23): bound plans to the approved design, because the constitution referenced only the requirements. Impact: plans are checked against the design; no templates changed.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-23
+**Version**: 1.0.1 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-23
