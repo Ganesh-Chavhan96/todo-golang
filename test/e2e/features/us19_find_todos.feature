@@ -44,10 +44,10 @@ Feature: Find todos
     And no item appears on more than one page
 
   @AC-19.4
-  Scenario: The page size is capped at 100
-    Given project "Launch" has 120 more todos
+  Scenario: A page size above 100 is rejected
     When "alice" lists todos of project "Launch" with "limit=500"
-    Then no more than 100 items are returned
+    Then the request fails with status 400 and error code "validation_failed"
+    And the error details name the field "limit"
 
   @AC-19.5
   Scenario Outline: A cursor is bound to its filter and sort

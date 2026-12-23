@@ -195,7 +195,6 @@ In the table, `<x>` is a parameter. A step ending in `with:` or `:` takes a data
 | Then | `the list contains exactly "<text>"` |
 | Then | `the list is in the order "<text>"` |
 | Then | `the page contains <n> items` |
-| Then | `no more than <n> items are returned` |
 | Then | `<n> distinct items are returned` |
 | Then | `no item appears on more than one page` |
 | Then | `the response contains a next cursor` |
@@ -249,7 +248,7 @@ The design doesn't state these. The features rely on them, and they match the RE
 | A collaborator sees a deleted project in the project trash | US-23 |
 | A move takes no version but increases it. Subtask changes don't | AC-18.6, AC-20.8 |
 | A due date is a UTC date-time or null. Overdue means it has passed and the status isn't `done` | AC-16.2, AC-19.1 |
-| No page has more than 100 items | AC-19.4 |
+| A `limit` above 100 is 400 `validation_failed` on `limit`, never clamped | AC-19.4 |
 | The activity feed is newest first | AC-25.1 |
 | `before_id` means "place before that todo", and `after_id` "place after it" | AC-18.2, AC-18.3, AC-20.4 |
 | A new todo defaults to `pending` | AC-16.1 |

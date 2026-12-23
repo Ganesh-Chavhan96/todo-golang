@@ -40,7 +40,7 @@ As a project member, I want to filter, search, sort and page through todos, so t
 - AC-19.1: Filter by status, priority, assignee or overdue, and search by title. Overdue means the due date has passed and the status isn't `done`
 - AC-19.2: Sorting by due date puts todos without one last
 - AC-19.3: Reading every page returns each todo exactly once
-- AC-19.4: No page has more than 100 items
+- AC-19.4: A `limit` above 100 gets 400 `validation_failed` on `limit`. It is never clamped
 - AC-19.5: A cursor used with a different filter or sort gets 400 `invalid_cursor`
 - AC-19.6: A tampered cursor gets 400 `invalid_cursor`
 - AC-19.7: Concurrent inserts don't duplicate or skip todos that already existed
