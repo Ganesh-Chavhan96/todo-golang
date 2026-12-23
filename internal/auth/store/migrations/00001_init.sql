@@ -7,7 +7,7 @@ CREATE TABLE users (
     email         TEXT NOT NULL COLLATE NOCASE UNIQUE,
     username      TEXT NOT NULL COLLATE NOCASE UNIQUE,
     password_hash TEXT NOT NULL,
-    display_name  TEXT NOT NULL DEFAULT '',
+    display_name  TEXT NOT NULL,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 ) STRICT;
