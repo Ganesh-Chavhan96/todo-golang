@@ -1,0 +1,6 @@
+# The vendored files stay byte for byte as in the npm tarball.
+assets/swagger-ui.css -text
+assets/swagger-ui-bundle.js -text
+assets/swagger-ui-bundle.js.LICENSE.txt -text
+assets/LICENSE -text
+assets/NOTICE -text
