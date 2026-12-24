@@ -36,7 +36,7 @@ The OTel Collector accepts OTLP on `otel-collector:4317` (gRPC) and `:4318` (HTT
 
 - The database is in the `auth-data` volume
 - `INTERNAL_GRPC_TOKEN` comes from `.env`, so every `docker compose` command needs that file
-- `TRUSTED_PROXIES` is the subnet of the Compose network, `172.30.57.0/24`. If it clashes with a network on your host, change both values in `compose.yaml`
+- `TRUSTED_PROXIES` is the fixed address of Traefik, `172.30.57.250/32`. If the subnet of the Compose network, `172.30.57.0/24`, clashes with a network on your host, change the subnet, the address of Traefik and `TRUSTED_PROXIES` in `compose.yaml`
 - The health check runs `/auth healthcheck`, because the image has no shell
 
 ### Key files

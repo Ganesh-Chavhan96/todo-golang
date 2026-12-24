@@ -18,9 +18,10 @@ services:
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:?run "task secrets" first}
       INTERNAL_GRPC_TOKEN_PREVIOUS: ${INTERNAL_GRPC_TOKEN_PREVIOUS:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      # The subnet of this network, which Traefik is in. Without it, every
-      # client would have the address of Traefik.
-      TRUSTED_PROXIES: 172.30.57.0/24
+      # Traefik only. Without it, every client would have the address of
+      # Traefik. The whole subnet would include the gateway, which requests
+      # from the host come from.
+      TRUSTED_PROXIES: 172.30.57.250/32
     volumes:
       - auth-data:/data
       # One file, not the directory, which only its owner can open.
@@ -62,6 +63,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      default:
+        # Fixed for TRUSTED_PROXIES of the app services.
+        ipv4_address: 172.30.57.250
 
   valkey:
     image: valkey/valkey:9.2.2
@@ -133,7 +138,7 @@ networks:
   default:
     ipam:
       config:
-        # Pinned for TRUSTED_PROXIES of the app services.
+        # Pinned for the fixed address of Traefik.
         - subnet: 172.30.57.0/24
 
 volumes:
