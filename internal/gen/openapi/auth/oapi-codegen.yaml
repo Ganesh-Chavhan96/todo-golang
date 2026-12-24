@@ -1,0 +1,17 @@
+# Config of oapi-codegen for the auth API models. Run "task gen:openapi" after
+# changing this file or api/openapi/auth.yaml.
+package: authapi
+output: models.gen.go
+generate:
+  models: true
+output-options:
+  # Also the schemas that no operation in the paths refers to.
+  skip-prune: false
+  # Plain strings need no runtime dependency.
+  type-mapping:
+    string:
+      formats:
+        email:
+          type: string
+        uuid:
+          type: string

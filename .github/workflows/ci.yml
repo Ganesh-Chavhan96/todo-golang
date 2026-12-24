@@ -216,6 +216,24 @@ jobs:
         with:
           node-version: 26
       - run: npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      # internal/gen/openapi is committed, so it must be what the specs and the
+      # generator version in its go:generate directives produce. The generated
+      # files are deleted first, so git status also reports orphaned ones.
+      - name: Check that the generated models are up to date
+        run: |
+          rm -f internal/gen/openapi/*/*.gen.go
+          go generate ./internal/gen/openapi/...
+          changes=$(git status --porcelain --untracked-files=all -- internal/gen/openapi)
+          if [ -n "$changes" ]; then
+            echo "::error::internal/gen/openapi is out of date. Run 'task gen:openapi' and commit the result."
+            echo "$changes"
+            git diff -- internal/gen/openapi
+            exit 1
+          fi
 
   web:
     needs: detect

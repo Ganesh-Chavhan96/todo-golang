@@ -82,6 +82,13 @@ tasks:
       - rm -f internal/gen/**/*.pb.go
       - buf generate
 
+  gen:openapi:
+    desc: Generate the API models from the OpenAPI specs
+    cmds:
+      # Remove old output first, so that no orphan is left behind.
+      - rm -f internal/gen/openapi/*/*.gen.go
+      - go generate ./internal/gen/openapi/...
+
   openapi:lint:
     desc: Lint the OpenAPI specs
     cmds:
