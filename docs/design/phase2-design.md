@@ -1,6 +1,6 @@
 # Phase 2 design
 
-Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch), 2026-12-24 (S2-5). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
 
 ## Contents
 
@@ -49,6 +49,17 @@ Tokens:
   - Activity feed consumer
   - 30-day trash purge
 
+### Go kit and gRPC
+
+| Module | Version |
+|---|---|
+| `github.com/go-kit/kit` | v0.13.0 |
+| `google.golang.org/grpc` | v1.86.0 |
+| `otelgrpc` | v0.73.0 |
+| `go.uber.org/goleak` (tests only) | v1.3.0 |
+
+go-kit's last release is v0.13.0 (2023), with no release since; the risk is accepted. The spike of go-kit with grpc 1.86 stays in `test/spike/gokitgrpc` as a regression test.
+
 ### SQLite
 
 - Driver: modernc
@@ -72,7 +83,8 @@ Valkey holds 3 things:
 | `MessageGroupId` | `project_id` |
 | `MessageDeduplicationId` | `event_id` |
 | Dead-letter queue | `todo-events-dlq.fifo`, with `maxReceiveCount` 5 |
-| Client | AWS SDK for Go v2. The endpoint is set only through the `AWS_ENDPOINT_URL_SQS` environment variable or `BaseEndpoint` |
+| Client | AWS SDK for Go v2, wrapped by `internal/platform/sqsx`. The endpoint is required. It comes from `AWS_ENDPOINT_URL_SQS` and is set explicitly as `BaseEndpoint`, which overrides the other SDK endpoint sources |
+| Client modules | `aws-sdk-go-v2` v1.51.2, `config` v1.34.3 and `service/sqs` v1.55.3 |
 
 ### Edge and observability
 
@@ -99,7 +111,7 @@ The repo is one Go module.
 | `internal/platform/` | Shared packages: `apperr`, `config`, `log`, `otel`, `httpx`, `health`, `cursor`, `ratelimit`, `sqlitex`, `valkeyx`, `authn` and `sqsx`. `httpx` covers request ID, recovery, timeouts and the access log |
 | `internal/auth/` | `transport/http`, `transport/grpc`, `endpoint`, `service`, `store` and `store/migrations` |
 | `internal/todo/` | `transport/http`, `endpoint`, `service`, `store`, `store/migrations`, `events`, `feed` and `purge`. `events` holds the outbox and relay, and `feed` holds the consumer |
-| `internal/gen/` | Generated code: oapi-codegen models and buf output |
+| `internal/gen/` | Generated code: oapi-codegen models and buf output. The generated proto code is committed, and the CI `proto` job checks it for drift |
 | `api/openapi/` | `auth.yaml` and `todo.yaml` |
 | `api/proto/auth/v1/` | `auth.proto` |
 | `buf.yaml` | buf configuration |
@@ -107,7 +119,7 @@ The repo is one Go module.
 | `docs/stories/` | User stories |
 | `test/e2e` | godog tests |
 | `test/load` | k6 scripts |
-| `test/spike` | Spikes |
+| `test/spike` | Spikes. `gokitgrpc` is kept as a regression test |
 | `deploy/compose`, `deploy/k3d` | Docker Compose and k3d deployment |
 | `web/` | Frontend |
 | `.specify/` | Spec Kit |
@@ -302,7 +314,7 @@ Delivery:
 - **Transactional outbox**: the change and its outbox row go in one transaction
 - **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
-- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. `traceparent` is stored in the outbox row
+- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
 - **Retention and replay**: outbox rows are kept for 7 days. `task events:replay` re-publishes them, and consumer deduplication makes duplicates safe
 - **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
 
@@ -333,7 +345,15 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 
 - No LocalStack, no account and no auth token
 - Queues are defined in the ElasticMQ config
-- Whether to persist messages is decided in S2-5. The SQS SDK smoke test there covers FIFO, the queue URL format and the JSON protocol
+- Message persistence is off:
+  - The outbox keeps rows for 7 days, and `task events:replay` (S6-1) re-publishes them
+  - H2 persistence has reported issues in ElasticMQ 1.7.1:
+    - [#1305](https://github.com/softwaremill/elasticmq/issues/1305) (open): messages moved to the dead-letter queue come back after a restart
+    - [#1270](https://github.com/softwaremill/elasticmq/issues/1270): `ConcurrentModificationException` in SQL persistence
+    - [#1282](https://github.com/softwaremill/elasticmq/pull/1282): a fix for message loss when the process is killed, merged after 1.7.1 and not in any release we use
+  - Persisted queues would hide edits to the queue config
+- `node-address.host` is `*`, so queue URLs take the host and port of the request and work both from the host machine and from containers ([#71](https://github.com/Ganesh-Chavhan96/todo-golang/issues/71))
+- The integration tests of `sqsx` cover FIFO, deduplication, the dead-letter queue, trace propagation and the JSON protocol of the SDK on queues that each test creates and deletes. On the configured queues, they check the URL format and the redrive policy without consuming messages
 - Docker Compose and CI load the queues from `deploy/compose/elasticmq.conf`
 - Docker Compose has the infrastructure only. S3 and S4 add the `auth` and `todo` services with their Dockerfiles, and S7 adds the frontend. See the [Compose README](../../deploy/compose/README.md)
 
