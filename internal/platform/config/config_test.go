@@ -26,6 +26,10 @@ func validEnv(overrides map[string]string) map[string]string {
 	env := map[string]string{
 		"INTERNAL_GRPC_TOKEN": testToken,
 		"CURSOR_HMAC_KEYS":    "v1:" + testKeyB,
+
+		"JWT_PRIVATE_KEY_FILE": "priv.pem",
+		"JWT_PUBLIC_KEY_FILE":  "pub.pem",
+		"SQS_QUEUE_URL":        "http://q/todo-events.fifo",
 	}
 	for k, v := range overrides {
 		env[k] = v
@@ -49,15 +53,21 @@ func defaultCommon(httpAddr, dbPath string) Common {
 }
 
 func TestLoadAuthDefaults(t *testing.T) {
-	got, err := LoadAuth(lookupIn(map[string]string{"INTERNAL_GRPC_TOKEN": testToken}))
+	got, err := LoadAuth(lookupIn(map[string]string{
+		"INTERNAL_GRPC_TOKEN":  testToken,
+		"JWT_PRIVATE_KEY_FILE": "priv.pem",
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := Auth{
-		Common:          defaultCommon(":8081", "/data/auth.db"),
-		GRPCAddr:        ":9091",
-		LoginAcctPerMin: 5,
-		LoginIPPerMin:   20,
+		Common:            defaultCommon(":8081", "/data/auth.db"),
+		GRPCAddr:          ":9091",
+		JWTPrivateKeyFile: "priv.pem",
+		AccessTokenTTL:    15 * time.Minute,
+		RefreshTokenTTL:   168 * time.Hour,
+		LoginAcctPerMin:   5,
+		LoginIPPerMin:     20,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -70,9 +80,11 @@ func TestLoadTodoDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Todo{
-		Common:       defaultCommon(":8082", "/data/todo.db"),
-		CursorKeys:   []CursorKey{{Version: "v1", Key: testKey}},
-		AuthGRPCAddr: "auth:9091",
+		Common:           defaultCommon(":8082", "/data/todo.db"),
+		CursorKeys:       []CursorKey{{Version: "v1", Key: testKey}},
+		JWTPublicKeyFile: "pub.pem",
+		AuthGRPCAddr:     "auth:9091",
+		SQSQueueURL:      "http://q/todo-events.fifo",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -94,6 +106,8 @@ func TestLoadOverrides(t *testing.T) {
 		"RL_API_USER_BURST":            "2",
 		"RL_LOGIN_ACCT_PER_MIN":        "3",
 		"RL_LOGIN_IP_PER_MIN":          "4",
+		"ACCESS_TOKEN_TTL":             "1m",
+		"REFRESH_TOKEN_TTL":            "2h",
 		"JWT_PRIVATE_KEY_FILE":         "priv.pem",
 		"JWT_PUBLIC_KEY_FILE":          "pub.pem",
 		"AUTH_GRPC_ADDR":               "a:3",
@@ -112,7 +126,10 @@ func TestLoadOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAuth := Auth{Common: common, GRPCAddr: ":2", JWTPrivateKeyFile: "priv.pem", LoginAcctPerMin: 3, LoginIPPerMin: 4}
+	wantAuth := Auth{
+		Common: common, GRPCAddr: ":2", JWTPrivateKeyFile: "priv.pem", LoginAcctPerMin: 3, LoginIPPerMin: 4,
+		AccessTokenTTL: time.Minute, RefreshTokenTTL: 2 * time.Hour,
+	}
 	if !reflect.DeepEqual(auth, wantAuth) {
 		t.Errorf("got %+v, want %+v", auth, wantAuth)
 	}
@@ -175,6 +192,50 @@ func TestLoadAuthInvalid(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("error = %v, want one about %s", err, name)
 		}
+	}
+}
+
+func TestLoadRequired(t *testing.T) {
+	auth := func(l LookupFunc) error { _, err := LoadAuth(l); return err }
+	todo := func(l LookupFunc) error { _, err := LoadTodo(l); return err }
+	for name, load := range map[string]func(LookupFunc) error{
+		"JWT_PRIVATE_KEY_FILE": auth,
+		"JWT_PUBLIC_KEY_FILE":  todo,
+		"SQS_QUEUE_URL":        todo,
+	} {
+		err := load(lookupIn(validEnv(map[string]string{name: ""})))
+		if err == nil || !strings.Contains(err.Error(), name+": is required") {
+			t.Errorf("error = %v, want %s: is required", err, name)
+		}
+	}
+}
+
+func TestLoadTokenTTLs(t *testing.T) {
+	tests := []struct {
+		name, access, refresh, variable string // variable is "" for success
+	}{
+		{"access below refresh", "59m", "1h", ""},
+		{"equal", "1h", "1h", "ACCESS_TOKEN_TTL"},
+		{"access above refresh", "2h", "1h", "ACCESS_TOKEN_TTL"},
+		{"access above default refresh", "169h", "", "ACCESS_TOKEN_TTL"},
+		{"refresh below default access", "", "1m", "ACCESS_TOKEN_TTL"},
+		{"access zero", "0s", "", "ACCESS_TOKEN_TTL"},
+		{"access negative", "-1m", "", "ACCESS_TOKEN_TTL"},
+		{"refresh zero", "", "0s", "REFRESH_TOKEN_TTL"},
+		{"refresh without unit", "", "7", "REFRESH_TOKEN_TTL"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := LoadAuth(lookupIn(validEnv(map[string]string{
+				"ACCESS_TOKEN_TTL": tt.access, "REFRESH_TOKEN_TTL": tt.refresh,
+			})))
+			switch {
+			case tt.variable == "" && err != nil:
+				t.Error(err)
+			case tt.variable != "" && (err == nil || !strings.Contains(err.Error(), tt.variable+": ")):
+				t.Errorf("error = %v, want one about %s", err, tt.variable)
+			}
+		})
 	}
 }
 
