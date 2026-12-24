@@ -222,6 +222,9 @@ func TestLoadTokenTTLs(t *testing.T) {
 		{"access zero", "0s", "", "ACCESS_TOKEN_TTL"},
 		{"access negative", "-1m", "", "ACCESS_TOKEN_TTL"},
 		{"refresh zero", "", "0s", "REFRESH_TOKEN_TTL"},
+		{"minimum", "1s", "2s", ""},
+		{"access below minimum", "999ms", "", "ACCESS_TOKEN_TTL"},
+		{"refresh below minimum", "", "999ms", "REFRESH_TOKEN_TTL"},
 		{"refresh without unit", "", "7", "REFRESH_TOKEN_TTL"},
 	}
 	for _, tt := range tests {

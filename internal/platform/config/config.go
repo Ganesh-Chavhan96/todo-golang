@@ -17,6 +17,7 @@ import (
 const (
 	minGRPCTokenLen  = 43
 	minCursorKeySize = 32
+	minTokenTTL      = time.Second // token responses give lifetimes in whole seconds
 )
 
 // Common is the configuration that both services use.
@@ -76,8 +77,8 @@ func LoadAuth(lookup LookupFunc) (Auth, error) {
 		Common:            l.common(":8081", "/data/auth.db"),
 		GRPCAddr:          l.str("GRPC_ADDR", ":9091"),
 		JWTPrivateKeyFile: l.required("JWT_PRIVATE_KEY_FILE"),
-		AccessTokenTTL:    l.positiveDuration("ACCESS_TOKEN_TTL", 15*time.Minute),
-		RefreshTokenTTL:   l.positiveDuration("REFRESH_TOKEN_TTL", 7*24*time.Hour),
+		AccessTokenTTL:    l.tokenTTL("ACCESS_TOKEN_TTL", 15*time.Minute),
+		RefreshTokenTTL:   l.tokenTTL("REFRESH_TOKEN_TTL", 7*24*time.Hour),
 		LoginAcctPerMin:   l.positiveInt("RL_LOGIN_ACCT_PER_MIN", 5),
 		LoginIPPerMin:     l.positiveInt("RL_LOGIN_IP_PER_MIN", 20),
 	}
@@ -181,6 +182,15 @@ func (l *loader) positiveDuration(name string, def time.Duration) time.Duration 
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
 		l.fail(name, "%q is not a positive duration", v)
+		return def
+	}
+	return d
+}
+
+func (l *loader) tokenTTL(name string, def time.Duration) time.Duration {
+	d := l.positiveDuration(name, def)
+	if d < minTokenTTL {
+		l.fail(name, "%s is less than %s", d, minTokenTTL)
 		return def
 	}
 	return d

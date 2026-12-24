@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/apperr"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/httpx"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/otel"
 )
@@ -115,6 +117,15 @@ type fakeRevocations struct {
 }
 
 func (f fakeRevocations) IsRevoked(context.Context, string) (bool, error) { return f.revoked, f.err }
+
+// blockedRevocations answers only when the context of the check is done.
+type blockedRevocations struct{ started func() }
+
+func (b blockedRevocations) IsRevoked(ctx context.Context, _ string) (bool, error) {
+	b.started()
+	<-ctx.Done()
+	return false, fmt.Errorf("check revocation: %w", ctx.Err())
+}
 
 // call sends header through Middleware and returns the response and the
 // Principal the handler saw.
@@ -239,4 +250,39 @@ func TestMiddlewareRevocation(t *testing.T) {
 		t.Errorf("error: got %d %s", rec.Code, rec.Body)
 	}
 	metric("1")
+
+	// blocked sends a request with ctx through a revocation check that lasts
+	// until ctx is done, and returns the error that Middleware passed on.
+	var passed error
+	started := func() {}
+	h := Middleware(v, blockedRevocations{func() { started() }},
+		func(_ http.ResponseWriter, _ *http.Request, err error) { passed = err },
+	)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("the handler ran") }))
+	blocked := func(ctx context.Context) error {
+		passed = nil
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		r.Header.Set("Authorization", header)
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		return passed
+	}
+	var appErr *apperr.Error
+
+	// The client goes away during the check.
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	started = cancel
+	if err := blocked(canceled); !errors.Is(err, context.Canceled) || errors.As(err, &appErr) {
+		t.Errorf("canceled: got %v", err)
+	}
+	started = func() {}
+	metric("1")
+
+	// A deadline still fails closed.
+	expired, cancelExpired := context.WithTimeout(ctx, time.Millisecond)
+	defer cancelExpired()
+	err = blocked(expired)
+	if !errors.As(err, &appErr) || appErr.Code != apperr.CodeUnavailable || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("deadline: got %v", err)
+	}
+	metric("2")
 }
