@@ -10,10 +10,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"maps"
-	"net/http"
 	"net/netip"
-	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -47,33 +45,19 @@ func redact(groups []string, a slog.Attr) slog.Attr {
 	return a
 }
 
-// redactMap returns v with the values of its sensitive entries hidden, in a
-// copy if v is a map with string keys, and v itself if not.
+// redactMap returns a copy of v with the values of its sensitive entries hidden
+// if v is a map with string keys, named types included, and v itself if not.
 func redactMap(v any) any {
-	switch m := v.(type) {
-	case http.Header:
-		return redactEntries(m, []string{redacted})
-	case url.Values:
-		return redactEntries(m, []string{redacted})
-	case map[string][]string:
-		return redactEntries(m, []string{redacted})
-	case map[string]string:
-		return redactEntries(m, redacted)
-	case map[string]any:
-		out := redactEntries(m, any(redacted))
-		for name, value := range out {
-			out[name] = redactMap(value)
-		}
-		return out
+	m := reflect.ValueOf(v)
+	if m.Kind() != reflect.Map || m.Type().Key().Kind() != reflect.String || m.IsNil() {
+		return v
 	}
-	return v
-}
-
-func redactEntries[M ~map[string]V, V any](m M, hidden V) M {
-	out := maps.Clone(m)
-	for name := range out {
-		if isSensitive(name) {
-			out[name] = hidden
+	out := make(map[string]any, m.Len())
+	for entry := m.MapRange(); entry.Next(); {
+		if name := entry.Key().String(); isSensitive(name) {
+			out[name] = redacted
+		} else {
+			out[name] = redactMap(entry.Value().Interface())
 		}
 	}
 	return out

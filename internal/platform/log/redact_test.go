@@ -7,6 +7,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
+	"google.golang.org/grpc/metadata"
 )
 
 func TestRedaction(t *testing.T) {
@@ -84,5 +87,32 @@ func TestMaskIP(t *testing.T) {
 		if got := MaskIP(in); got != want {
 			t.Errorf("MaskIP(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestRedactionOfNamedMaps(t *testing.T) {
+	const secret = "s3cr3t-value"
+	type fields map[string]any
+	md := metadata.MD{"authorization": {secret}, "user-agent": {"ua-1"}}
+	claims := jwt.MapClaims{"email": secret, "sub": "sub-1"}
+	inner := fields{"password": secret, "code": "code-1"}
+	outer := map[string]any{"inner": inner}
+	for _, format := range []string{"json", "text"} {
+		var buf bytes.Buffer
+		New("info", format, &buf, "auth").Info("hello",
+			"md", md, "claims", claims, "outer", outer, "nil", metadata.MD(nil))
+		out := buf.String()
+		if strings.Contains(out, secret) {
+			t.Errorf("%s output shows a sensitive value: %s", format, out)
+		}
+		for _, want := range []string{"ua-1", "sub-1", "code-1"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s output does not contain %q: %s", format, want, out)
+			}
+		}
+	}
+	// The logged maps belong to the caller.
+	if md["authorization"][0] != secret || claims["email"] != secret || inner["password"] != secret {
+		t.Error("a logged map was changed")
 	}
 }
