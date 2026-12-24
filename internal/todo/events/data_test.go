@@ -26,7 +26,14 @@ func TestDataFields(t *testing.T) {
 		},
 		{TodoTrashedData{TodoID: "t", Title: "n"}, `{"todo_id":"t","title":"n"}`},
 		{TodoRestoredData{TodoID: "t", Title: "n", Status: "done"}, `{"todo_id":"t","title":"n","status":"done"}`},
-		{TodoPurgedData{TodoID: "t", Title: "n"}, `{"todo_id":"t","title":"n"}`},
+		{
+			TodoPurgedData{TodoID: "t", Title: "n", Reason: PurgeReasonManual},
+			`{"todo_id":"t","title":"n","reason":"manual"}`,
+		},
+		{
+			TodoPurgedData{TodoID: "t", Title: "n", Reason: PurgeReasonRetention},
+			`{"todo_id":"t","title":"n","reason":"retention"}`,
+		},
 		{SubtaskAddedData{TodoID: "t", SubtaskID: "s", Title: "n"}, `{"todo_id":"t","subtask_id":"s","title":"n"}`},
 		{SubtaskUpdatedData{TodoID: "t", SubtaskID: "s", Title: "n"}, `{"todo_id":"t","subtask_id":"s","title":"n"}`},
 		{

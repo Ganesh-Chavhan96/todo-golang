@@ -165,10 +165,17 @@ type TodoRestoredData struct {
 	Status string `json:"status"` // the column that it returned to
 }
 
+// The values of TodoPurgedData.Reason.
+const (
+	PurgeReasonManual    = "manual"    // the actor purged the todo
+	PurgeReasonRetention = "retention" // the automatic purge; the actor is the todo's deleted_by
+)
+
 // TodoPurgedData is the data of TodoPurged.
 type TodoPurgedData struct {
 	TodoID string `json:"todo_id"`
 	Title  string `json:"title"`
+	Reason string `json:"reason"` // PurgeReasonManual or PurgeReasonRetention
 }
 
 // SubtaskAddedData is the data of SubtaskAdded.

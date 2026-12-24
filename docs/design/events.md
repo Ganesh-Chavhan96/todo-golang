@@ -70,10 +70,10 @@ When one change emits several events, their order by `seq` is:
 | `TodoAssigned` | As in the S4 table | Also when a todo is created with an assignee, and when an edit changes the assignee, including to nobody |
 | `TodoTrashed` | `todo_id`, `title` | When one todo is moved to the trash |
 | `TodoRestored` | `todo_id`, `title`, `status` | When one todo is restored from the trash |
-| `TodoPurged` | `todo_id`, `title` | When a trashed todo is permanently deleted. Its activity rows stay |
+| `TodoPurged` | `todo_id`, `title`, `reason` (`manual` or `retention`) | When a trashed todo is permanently deleted, by the owner (`manual`) or by the automatic purge 30 days after it was trashed (`retention`). Its activity rows stay |
 | `SubtaskAdded` | `todo_id`, `subtask_id`, `title` | When a subtask is added |
-| `SubtaskUpdated` | `todo_id`, `subtask_id`, `title` (the new one) | When an edit sends a title |
-| `SubtaskToggled` | `todo_id`, `subtask_id`, `title`, `done` | When an edit sends `done` |
+| `SubtaskUpdated` | `todo_id`, `subtask_id`, `title` (the new one) | When an edit sends `title`, even if the value doesn't change |
+| `SubtaskToggled` | `todo_id`, `subtask_id`, `title`, `done` | When an edit sends `done`, even if the value doesn't change |
 | `SubtaskMoved` | `todo_id`, `subtask_id`, `title` | When a subtask is reordered |
 | `SubtaskDeleted` | `todo_id`, `subtask_id`, `title` | When a subtask is deleted |
 | `ProjectRestored` | `name` | When a project is restored from the trash. Its todos get no events of their own |
@@ -84,4 +84,6 @@ When one change emits several events, their order by `seq` is:
 
 - Creating a todo: `TodoCreated`, then `TodoAssigned`
 - Editing a todo: `TodoUpdated`, then `TodoAssigned`
-- Editing a subtask: `SubtaskUpdated`, then `SubtaskToggled`
+- Editing a subtask: `SubtaskUpdated`, then `SubtaskToggled`, if the edit sends both
+
+The `actor_id` of `TodoPurged` is the caller for a manual purge. The automatic purge has no caller, so its `actor_id` is the todo's `deleted_by`, the user who trashed it, and `reason` tells the two apart.

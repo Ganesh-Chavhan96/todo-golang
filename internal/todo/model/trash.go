@@ -56,7 +56,8 @@ type TrashStore interface {
 	// else ConflictError ReasonProjectTrashed.
 	RestoreTodo(ctx context.Context, todoID, actorID string, now time.Time) (Todo, error)
 	// PurgeTodo deletes the todo and its subtasks for good. Its activity rows
-	// stay. It emits TodoPurged.
+	// stay. It emits TodoPurged with actorID and the reason
+	// events.PurgeReasonManual.
 	//
 	// State: the todo is in the trash and its project is live, else
 	// ErrNotFound.
