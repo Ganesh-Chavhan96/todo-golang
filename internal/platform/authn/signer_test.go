@@ -190,3 +190,39 @@ func TestRevocationTTL(t *testing.T) {
 		}
 	}
 }
+
+func TestSignedTokenExpiry(t *testing.T) {
+	pub, priv := newKey(t)
+	// A clock between two seconds, since the claims hold whole seconds.
+	signer, err := NewSigner(priv, SignerOptions{
+		TTL: time.Minute, Now: func() time.Time { return now.Add(700 * time.Millisecond) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := signer.Sign("user-1", "session-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		after time.Duration // since the token expired
+		ok    bool
+	}{
+		{29 * time.Second, true},
+		{31 * time.Second, false},
+	} {
+		v, err := NewVerifier(pub, VerifierOptions{Now: func() time.Time { return got.ExpiresAt.Add(tt.after) }})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := v.Verify(context.Background(), got.Token)
+		switch {
+		case tt.ok && err != nil:
+			t.Errorf("%v after expiry: %v", tt.after, err)
+		case tt.ok && !p.ExpiresAt.Equal(got.ExpiresAt):
+			t.Errorf("principal expires at %v, the signer said %v", p.ExpiresAt, got.ExpiresAt)
+		case !tt.ok && err == nil:
+			t.Errorf("%v after expiry: want an error", tt.after)
+		}
+	}
+}
