@@ -241,6 +241,25 @@ func TestFailOpen(t *testing.T) {
 	}
 }
 
+func TestFailOpenMasksLoginIP(t *testing.T) {
+	var logs bytes.Buffer
+	hook, err := ratelimit.FailOpenHook(nil, log.New("info", "json", &logs, "auth"), "login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		ratelimit.LoginIPKey("203.0.113.9"):     "rl:login:ip:203.0.113.0",
+		ratelimit.LoginIPKey("2001:db8:1:2::9"): "rl:login:ip:2001:db8:1::",
+		ratelimit.LoginAccountKey("u1"):         "rl:login:acct:u1",
+	} {
+		logs.Reset()
+		hook(context.Background(), key, errors.New("down"))
+		if !strings.Contains(logs.String(), `"bucket":"`+want+`"`) {
+			t.Errorf("bucket of %s: want %s in %s", key, want, logs.String())
+		}
+	}
+}
+
 func TestCanceledRequestIsNotAFailure(t *testing.T) {
 	var hooked []error
 	var onScript func()
