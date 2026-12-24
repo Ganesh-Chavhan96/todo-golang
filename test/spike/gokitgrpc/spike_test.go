@@ -302,6 +302,15 @@ func TestInternalErrorsDoNotLeak(t *testing.T) {
 	}
 }
 
+// The other deadline tests compare with DefaultTimeout, so only this one notices
+// if it no longer matches docs/design/grpc-auth.md.
+func TestDefaultTimeoutIsTwoSeconds(t *testing.T) {
+	t.Parallel()
+	if DefaultTimeout != 2*time.Second {
+		t.Errorf("DefaultTimeout = %v, want 2s", DefaultTimeout)
+	}
+}
+
 func TestDefaultDeadlineReachesTheServer(t *testing.T) {
 	t.Parallel()
 	remaining := make(chan time.Duration, 1)
