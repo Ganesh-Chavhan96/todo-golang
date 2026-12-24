@@ -14,6 +14,7 @@ info:
     | `unauthenticated` | 401 |
     | `forbidden` | 403 (not used by this API) |
     | `not_found` | 404 |
+    | `method_not_allowed` | 405 (a known path with a method it doesn't have; see `Allow`) |
     | `conflict` | 409 |
     | `payload_too_large` | 413 |
     | `rate_limited` | 429 |
@@ -798,6 +799,7 @@ components:
                 - unauthenticated
                 - forbidden
                 - not_found
+                - method_not_allowed
                 - conflict
                 - payload_too_large
                 - invalid_cursor

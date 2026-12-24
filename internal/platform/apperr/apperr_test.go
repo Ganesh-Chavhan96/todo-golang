@@ -1,6 +1,7 @@
 package apperr
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ func TestConstructors(t *testing.T) {
 		{Unauthenticated("m"), "unauthenticated", 401},
 		{Forbidden("m"), "forbidden", 403},
 		{NotFound("m"), "not_found", 404},
+		{MethodNotAllowed("m"), "method_not_allowed", 405},
 		{Conflict("m"), "conflict", 409},
 		{PayloadTooLarge("m"), "payload_too_large", 413},
 		{InvalidCursor("m"), "invalid_cursor", 400},
@@ -96,5 +98,26 @@ func TestFromWrapped(t *testing.T) {
 func TestFromNil(t *testing.T) {
 	if got := From(nil); got != nil {
 		t.Errorf("From(nil) = %v, want nil", got)
+	}
+}
+
+func TestFromDeadline(t *testing.T) {
+	wrapped := fmt.Errorf("query: %w", context.DeadlineExceeded)
+	for name, err := range map[string]error{
+		"bare":     context.DeadlineExceeded,
+		"wrapped":  wrapped,
+		"internal": fmt.Errorf("list: %w", Internal(wrapped)),
+	} {
+		got := From(err)
+		if got.Code != CodeUnavailable || got.Status != 503 || !errors.Is(got, context.DeadlineExceeded) {
+			t.Errorf("%s: got %v", name, got)
+		}
+	}
+
+	// An error that names its own code keeps it.
+	conflict := Conflict("stale version")
+	conflict.Err = wrapped
+	if got := From(conflict); got != conflict {
+		t.Errorf("got %v, want %v", got, conflict)
 	}
 }

@@ -16,6 +16,8 @@ info:
     **Error precedence.** A non-member gets 404 first, then a member who lacks the role gets 403, and only then does
     the resource state return 404 or 409.
 
+    **Methods.** A known path with a method it doesn't have returns 405 `method_not_allowed`, with an `Allow` header.
+
     **Request bodies.** Bodies are JSON. Unknown fields, a body that isn't valid JSON and a wrong content type all
     return 400 `validation_failed`. A body can be at most 64 KiB (65,536 bytes). A larger one returns 413
     `payload_too_large`.
@@ -1298,6 +1300,7 @@ components:
                 - unauthenticated
                 - forbidden
                 - not_found
+                - method_not_allowed
                 - conflict
                 - payload_too_large
                 - invalid_cursor
