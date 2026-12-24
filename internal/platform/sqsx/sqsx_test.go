@@ -413,3 +413,45 @@ func TestTraceRoundTrip(t *testing.T) {
 		t.Errorf("baggage tenant = %q, want acme", v)
 	}
 }
+
+func TestErrorsOmitCredentials(t *testing.T) {
+	const denied = `{"__type":"com.amazonaws.sqs#AccessDeniedException","message":"denied"}`
+	s := &stub{status: http.StatusForbidden, responses: map[string]string{
+		"SendMessage": denied, "ReceiveMessage": denied, "DeleteMessage": denied,
+		"ChangeMessageVisibility": denied, "GetQueueAttributes": denied, "GetQueueUrl": denied,
+	}}
+	isolateAWS(t)
+	const key, secret, token = "AKIDLEAKCHECK", "secret-leak-check", "token-leak-check"
+	t.Setenv("AWS_ACCESS_KEY_ID", key)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", secret)
+	t.Setenv("AWS_SESSION_TOKEN", token)
+	server := httptest.NewServer(s)
+	t.Cleanup(server.Close)
+	c, err := New(t.Context(), Options{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	_, sendErr := c.Send(ctx, testQueue, Message{GroupID: "g", DedupID: "d", Body: "b"})
+	_, receiveErr := c.Receive(ctx, testQueue, 1, 0)
+	_, urlErr := c.QueueURL(ctx, "events.fifo")
+	for name, err := range map[string]error{
+		"Send":             sendErr,
+		"Receive":          receiveErr,
+		"Delete":           c.Delete(ctx, testQueue, "r"),
+		"ChangeVisibility": c.ChangeVisibility(ctx, testQueue, "r", 0),
+		"Ping":             c.Ping(ctx, testQueue),
+		"QueueURL":         urlErr,
+	} {
+		if err == nil {
+			t.Errorf("%s succeeded", name)
+			continue
+		}
+		for _, value := range []string{key, secret, token} {
+			if strings.Contains(err.Error(), value) {
+				t.Errorf("%s: error contains a credential: %v", name, err)
+			}
+		}
+	}
+}
