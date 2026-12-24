@@ -1,5 +1,3 @@
-// Package endpoint holds the go-kit endpoints of the auth service, which the
-// transports call. The transports validate the requests.
 package endpoint
 
 import (
