@@ -1,0 +1,119 @@
+// Package events defines the events of the todo service and writes them to the
+// outbox. docs/design/events.md describes them.
+package events
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Version is the version of the event envelope.
+const Version = 1
+
+// Type names what happened.
+type Type string
+
+// The event types. The data of the types emitted in S4 is defined here, and the
+// rest are defined in S5 and S6.
+const (
+	ProjectCreated  Type = "ProjectCreated"
+	ProjectUpdated  Type = "ProjectUpdated"
+	ProjectTrashed  Type = "ProjectTrashed"
+	ProjectRestored Type = "ProjectRestored"
+
+	MemberInvited   Type = "MemberInvited"
+	InviteAccepted  Type = "InviteAccepted"
+	InviteDeclined  Type = "InviteDeclined"
+	InviteCancelled Type = "InviteCancelled"
+	MemberRemoved   Type = "MemberRemoved"
+	MemberLeft      Type = "MemberLeft"
+
+	TodoCreated  Type = "TodoCreated"
+	TodoUpdated  Type = "TodoUpdated"
+	TodoMoved    Type = "TodoMoved"
+	TodoAssigned Type = "TodoAssigned"
+	TodoTrashed  Type = "TodoTrashed"
+	TodoRestored Type = "TodoRestored"
+
+	SubtaskAdded   Type = "SubtaskAdded"
+	SubtaskToggled Type = "SubtaskToggled"
+	SubtaskDeleted Type = "SubtaskDeleted"
+)
+
+// Event is one change, to be written to the outbox.
+type Event struct {
+	ProjectID  string
+	Type       Type
+	ActorID    string
+	OccurredAt time.Time // the now of the change
+	Data       any       // the data struct of Type; it marshals to a JSON object
+}
+
+// Payload is the JSON in outbox.payload.
+type Payload struct {
+	ActorID    string          `json:"actor_id"`
+	OccurredAt string          `json:"occurred_at"` // RFC 3339 in UTC, as sqlitex.FormatTime writes it
+	Data       json.RawMessage `json:"data"`
+}
+
+// ProjectCreatedData is the data of ProjectCreated.
+type ProjectCreatedData struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// ProjectUpdatedData is the data of ProjectUpdated, with the values after the
+// change.
+type ProjectUpdatedData struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// ProjectTrashedData is the data of ProjectTrashed.
+type ProjectTrashedData struct {
+	Name string `json:"name"`
+}
+
+// MemberInvitedData is the data of MemberInvited.
+type MemberInvitedData struct {
+	InvitationID string `json:"invitation_id"`
+	InviteeID    string `json:"invitee_id"`
+	ExpiresAt    string `json:"expires_at"` // as sqlitex.FormatTime writes it
+}
+
+// InviteAcceptedData is the data of InviteAccepted.
+type InviteAcceptedData struct {
+	InvitationID string `json:"invitation_id"`
+	InviteeID    string `json:"invitee_id"`
+}
+
+// InviteDeclinedData is the data of InviteDeclined.
+type InviteDeclinedData struct {
+	InvitationID string `json:"invitation_id"`
+	InviteeID    string `json:"invitee_id"`
+}
+
+// InviteCancelledData is the data of InviteCancelled.
+type InviteCancelledData struct {
+	InvitationID string `json:"invitation_id"`
+	InviteeID    string `json:"invitee_id"`
+}
+
+// MemberRemovedData is the data of MemberRemoved.
+type MemberRemovedData struct {
+	UserID string `json:"user_id"` // the removed member
+}
+
+// MemberLeftData is the data of MemberLeft.
+type MemberLeftData struct {
+	UserID string `json:"user_id"` // the member who left
+}
+
+// TodoAssignedData is the data of TodoAssigned. A nil ID marshals to null and
+// means that nobody is assigned.
+type TodoAssignedData struct {
+	TodoID             string  `json:"todo_id"`
+	Title              string  `json:"title"`
+	AssigneeID         *string `json:"assignee_id"`
+	PreviousAssigneeID *string `json:"previous_assignee_id"`
+}
