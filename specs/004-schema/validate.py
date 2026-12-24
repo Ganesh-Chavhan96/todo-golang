@@ -88,6 +88,8 @@ def auth_rules(db):
     accepts(db, f"{user} ('u1','a@x.io','Alice','h','n','t','t')", "auth: insert user")
     rejects(db, f"{user} ('u2','A@X.IO','bob','h','n','t','t')", "auth: email unique ignoring case")
     rejects(db, f"{user} ('u3','c@x.io','ALICE','h','n','t','t')", "auth: username unique ignoring case")
+    rejects(db, "INSERT INTO users (id,email,username,password_hash,created_at,updated_at) "
+            "VALUES ('u4','d@x.io','dan','h','t','t')", "auth: user needs a display_name")
     token = "INSERT INTO refresh_tokens (id,user_id,family_id,token_hash,expires_at,created_at) VALUES"
     accepts(db, f"{token} ('r1','u1','f','h1','t','t')", "auth: insert token")
     accepts(db, f"{token} ('r2','u1','f','h2','t','t')", "auth: insert rotated token")
@@ -108,6 +110,12 @@ def todo_rules(db):
     accepts(db, f"{member} ('p','u','owner','t')", "todo: insert member")
     rejects(db, f"{member} ('p','u','collaborator','t')", "todo: one membership per user")
     rejects(db, f"{member} ('p','v','admin','t')", "todo: unknown role")
+    # The schema only rejects a second owner. At least one owner is the service's job:
+    # it creates the project and its owner row in one transaction.
+    rejects(db, f"{member} ('p','v','owner','t')", "todo: second owner rejected")
+    accepts(db, f"{member} ('p','w','collaborator','t')", "todo: insert collaborator")
+    rejects(db, "UPDATE project_members SET role='owner' WHERE project_id='p' AND user_id='w'",
+            "todo: promotion to second owner rejected")
     invite = "INSERT INTO invitations (id,project_id,inviter_id,invitee_id,status,expires_at,created_at) VALUES"
     accepts(db, f"{invite} ('i1','p','u','v','pending','t','t')", "todo: insert invite")
     rejects(db, f"{invite} ('i2','p','u','v','pending','t','t')", "todo: second pending invite rejected")
