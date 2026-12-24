@@ -81,10 +81,13 @@ const (
 	EventTypeProjectUpdated  EventType = "ProjectUpdated"
 	EventTypeSubtaskAdded    EventType = "SubtaskAdded"
 	EventTypeSubtaskDeleted  EventType = "SubtaskDeleted"
+	EventTypeSubtaskMoved    EventType = "SubtaskMoved"
 	EventTypeSubtaskToggled  EventType = "SubtaskToggled"
+	EventTypeSubtaskUpdated  EventType = "SubtaskUpdated"
 	EventTypeTodoAssigned    EventType = "TodoAssigned"
 	EventTypeTodoCreated     EventType = "TodoCreated"
 	EventTypeTodoMoved       EventType = "TodoMoved"
+	EventTypeTodoPurged      EventType = "TodoPurged"
 	EventTypeTodoRestored    EventType = "TodoRestored"
 	EventTypeTodoTrashed     EventType = "TodoTrashed"
 	EventTypeTodoUpdated     EventType = "TodoUpdated"
@@ -117,13 +120,19 @@ func (e EventType) Valid() bool {
 		return true
 	case EventTypeSubtaskDeleted:
 		return true
+	case EventTypeSubtaskMoved:
+		return true
 	case EventTypeSubtaskToggled:
+		return true
+	case EventTypeSubtaskUpdated:
 		return true
 	case EventTypeTodoAssigned:
 		return true
 	case EventTypeTodoCreated:
 		return true
 	case EventTypeTodoMoved:
+		return true
+	case EventTypeTodoPurged:
 		return true
 	case EventTypeTodoRestored:
 		return true

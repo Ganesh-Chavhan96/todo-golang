@@ -314,8 +314,8 @@ Types:
 |---|---|
 | Projects | `ProjectCreated`, `ProjectUpdated`, `ProjectTrashed`, `ProjectRestored` |
 | Members and invitations | `MemberInvited`, `InviteAccepted`, `InviteDeclined`, `InviteCancelled`, `MemberRemoved`, `MemberLeft` |
-| Todos | `TodoCreated`, `TodoUpdated`, `TodoMoved`, `TodoAssigned`, `TodoTrashed`, `TodoRestored` |
-| Subtasks | `SubtaskAdded`, `SubtaskToggled`, `SubtaskDeleted` |
+| Todos | `TodoCreated`, `TodoUpdated`, `TodoMoved`, `TodoAssigned`, `TodoTrashed`, `TodoRestored`, `TodoPurged` |
+| Subtasks | `SubtaskAdded`, `SubtaskUpdated`, `SubtaskToggled`, `SubtaskMoved`, `SubtaskDeleted` |
 
 Delivery:
 

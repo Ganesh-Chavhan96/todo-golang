@@ -1623,8 +1623,11 @@ components:
         - TodoAssigned
         - TodoTrashed
         - TodoRestored
+        - TodoPurged
         - SubtaskAdded
+        - SubtaskUpdated
         - SubtaskToggled
+        - SubtaskMoved
         - SubtaskDeleted
       example: TodoCreated
     ActivityEvent:
