@@ -13,8 +13,8 @@ import (
 // Serve serves srv on lis until ctx is done, then gives the calls in flight
 // shutdownTimeout to finish before closing their connections. It closes lis.
 //
-// After the timeout it returns without waiting for handlers that ignore the
-// cancellation of their context.
+// After the timeout it returns an error that wraps context.DeadlineExceeded,
+// without waiting for handlers that ignore the cancellation of their context.
 func Serve(ctx context.Context, srv *grpc.Server, lis net.Listener, shutdownTimeout time.Duration) error {
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(lis) }()

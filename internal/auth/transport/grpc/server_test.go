@@ -132,7 +132,12 @@ func dial(t *testing.T, lis *bufconn.Listener) *grpc.ClientConn {
 // connect serves svc until the test ends and returns a connection to it.
 func connect(t *testing.T, svc model.Service, cfg ServerConfig) *grpc.ClientConn {
 	t.Helper()
-	server := newServer(t, svc, cfg, grpc.WaitForHandlers(true))
+	return start(t, newServer(t, svc, cfg, grpc.WaitForHandlers(true)))
+}
+
+// start serves server until the test ends and returns a connection to it.
+func start(t *testing.T, server *grpc.Server) *grpc.ClientConn {
+	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)

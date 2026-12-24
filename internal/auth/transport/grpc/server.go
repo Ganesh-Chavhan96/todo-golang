@@ -24,6 +24,9 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/apperr"
 )
 
+// internalMessage is all that a client learns about an internal failure.
+const internalMessage = "internal error"
+
 // The limits of auth.proto.
 const (
 	maxEmailLength = 254
@@ -42,8 +45,8 @@ type ServerConfig struct {
 	// Reflection registers gRPC server reflection, which needs the token too.
 	// Set it only when ENV=dev.
 	Reflection bool
-	// Logger receives the causes of internal and unavailable errors. Nil means
-	// slog.Default().
+	// Logger receives the causes of internal and unavailable errors, and the
+	// recovered panics. Nil means slog.Default().
 	Logger *slog.Logger
 	// Tracing adds the otelgrpc stats handler, which uses the global tracer
 	// provider and propagator.
@@ -51,15 +54,23 @@ type ServerConfig struct {
 }
 
 // NewServer returns a gRPC server that serves eps as auth.v1.UserService. Every
-// call, unary or streaming, needs the service token.
+// call, unary or streaming, needs the service token, and a panic while serving
+// it becomes an Internal status.
 func NewServer(eps endpoint.UserEndpoints, cfg ServerConfig, opts ...grpc.ServerOption) (*grpc.Server, error) {
 	auth, err := newAuthenticator(cfg.Token, cfg.PreviousToken)
 	if err != nil {
 		return nil, err
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	// Recovery comes first, so that it's outermost and catches a panic anywhere
+	// in the chain.
+	rec := &recoverer{logger: logger}
 	base := []grpc.ServerOption{
-		grpc.ChainUnaryInterceptor(auth.unary),
-		grpc.ChainStreamInterceptor(auth.stream),
+		grpc.ChainUnaryInterceptor(rec.unary, auth.unary),
+		grpc.ChainStreamInterceptor(rec.stream, auth.stream),
 	}
 	if cfg.Tracing {
 		// The stats handler starts the span before the interceptors run, so
@@ -68,10 +79,6 @@ func NewServer(eps endpoint.UserEndpoints, cfg ServerConfig, opts ...grpc.Server
 	}
 	server := grpc.NewServer(append(base, opts...)...)
 
-	logger := cfg.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
 	authv1.RegisterUserServiceServer(server, &userServer{
 		logger:        logger,
 		getUser:       kitgrpc.NewServer(eps.GetUser, decodeGetUser, encodeGetUser),
@@ -146,7 +153,7 @@ func toStatus(ctx context.Context, logger *slog.Logger, err error) error {
 		return status.Error(codes.Canceled, "canceled")
 	default:
 		logger.ErrorContext(ctx, "gRPC call failed", "method", method, "error", err.Error())
-		return status.Error(codes.Internal, "internal error")
+		return status.Error(codes.Internal, internalMessage)
 	}
 }
 
