@@ -93,10 +93,23 @@ func writeBody(w http.ResponseWriter, status int, body []byte) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
+// StatusClientClosedRequest is the status that the access log and the metrics
+// record for a request whose client went away. It isn't part of the API.
+const StatusClientClosedRequest = 499
+
 // WriteError writes err as the error response of the API. An error that isn't
-// an *apperr.Error is a 500 internal error. The cause of a 5xx is logged and
-// never sent.
+// an *apperr.Error is a 500 internal error, except that an expired deadline is
+// 503 unavailable; see apperr.From. The cause of a 5xx is logged and never
+// sent.
+//
+// If err is a canceled context because the client went away, there is nobody to
+// answer: the status is StatusClientClosedRequest, with no body and no error
+// log.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) && errors.Is(r.Context().Err(), context.Canceled) {
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	}
 	e := apperr.From(err)
 	if e == nil {
 		e = apperr.Internal(nil)

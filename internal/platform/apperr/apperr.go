@@ -4,6 +4,7 @@
 package apperr
 
 import (
+	"context"
 	"errors"
 	"net/http"
 )
@@ -17,6 +18,7 @@ const (
 	CodeUnauthenticated  Code = "unauthenticated"
 	CodeForbidden        Code = "forbidden"
 	CodeNotFound         Code = "not_found"
+	CodeMethodNotAllowed Code = "method_not_allowed"
 	CodeConflict         Code = "conflict"
 	CodePayloadTooLarge  Code = "payload_too_large"
 	CodeInvalidCursor    Code = "invalid_cursor"
@@ -79,13 +81,24 @@ func (e *Error) Body(requestID string) Response {
 	}}
 }
 
-// From returns the *Error in err's chain. Any other error becomes an internal
-// error with a generic message, keeping err as the cause. From(nil) is nil.
+// From returns the *Error in err's chain. An expired deadline, whether bare or
+// the cause of an internal error, becomes an unavailable error. Any other error
+// becomes an internal error with a generic message. Both keep err as the cause.
+// From(nil) is nil.
 func From(err error) *Error {
 	if err == nil {
 		return nil
 	}
-	if e, ok := errors.AsType[*Error](err); ok {
+	e, ok := errors.AsType[*Error](err)
+	if ok && e.Code != CodeInternal {
+		return e
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		u := Unavailable("try again later")
+		u.Err = err
+		return u
+	}
+	if ok {
 		return e
 	}
 	return Internal(err)
@@ -109,6 +122,12 @@ func Forbidden(message string) *Error {
 // NotFound returns a 404 not_found error.
 func NotFound(message string) *Error {
 	return &Error{Code: CodeNotFound, Status: http.StatusNotFound, Message: message}
+}
+
+// MethodNotAllowed returns a 405 method_not_allowed error. The response also
+// needs an Allow header.
+func MethodNotAllowed(message string) *Error {
+	return &Error{Code: CodeMethodNotAllowed, Status: http.StatusMethodNotAllowed, Message: message}
 }
 
 // Conflict returns a 409 conflict error.
