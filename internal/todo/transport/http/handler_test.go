@@ -179,7 +179,7 @@ func newFixture(t *testing.T) *fixture {
 		}},
 		token: signed.Token,
 	}
-	f.handler, err = NewHandler(endpoint.MakeEndpoints(f.svc), Options{
+	f.handler, err = NewHandler(endpoint.Endpoints{Projects: endpoint.MakeProjectEndpoints(f.svc)}, Options{
 		Verifier: verifier, Revocations: f.revocations, APILimiter: f.limiter, RPS: 20, Burst: 40,
 	})
 	if err != nil {
@@ -677,10 +677,8 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 	f := newFixture(t)
 	for _, path := range []string{
 		"/nothing", "/healthz", "/metrics",
-		// Later stages.
-		projectPath + "/todos", projectPath + "/trash", projectPath + "/activity",
-		"/api/v1/todos/" + inviteID, "/api/v1/todos/" + inviteID + "/subtasks",
-		"/api/v1/subtasks/" + inviteID, "/api/v1/trash/projects",
+		// A later stage.
+		projectPath + "/activity",
 	} {
 		wantError(t, f.authorized("GET", path, ""), 404, apperr.CodeNotFound)
 	}
@@ -710,7 +708,7 @@ func TestNewHandlerOptions(t *testing.T) {
 	} {
 		opts := valid
 		change(&opts)
-		if _, err := NewHandler(endpoint.ProjectEndpoints{}, opts); err == nil {
+		if _, err := NewHandler(endpoint.Endpoints{}, opts); err == nil {
 			t.Errorf("no error without %s", name)
 		}
 	}

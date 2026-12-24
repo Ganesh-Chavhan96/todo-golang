@@ -32,10 +32,14 @@ type Options struct {
 	Logger      *slog.Logger      // nil means slog.Default()
 }
 
-// NewHandler returns the handler of the projects, members and invitations of the
-// todo REST API and of Swagger UI at /docs/todo/. It has no health or metrics
+// handleFunc registers an operation of the API, behind authentication and the
+// rate limit.
+type handleFunc func(pattern string, e kitendpoint.Endpoint, dec kithttp.DecodeRequestFunc, enc kithttp.EncodeResponseFunc)
+
+// NewHandler returns the handler of the todo REST API and of Swagger UI at
+// /docs/todo/. It has no health or metrics
 // endpoints and no httpx.Chain, which the caller adds.
-func NewHandler(eps endpoint.ProjectEndpoints, opts Options) (http.Handler, error) {
+func NewHandler(eps endpoint.Endpoints, opts Options) (http.Handler, error) {
 	switch {
 	case opts.Verifier == nil:
 		return nil, errors.New("new todo handler: no verifier")
@@ -67,28 +71,33 @@ func NewHandler(eps endpoint.ProjectEndpoints, opts Options) (http.Handler, erro
 
 	// Every operation of the API needs a signed-in user.
 	mux := http.NewServeMux()
-	handle := func(pattern string, e kitendpoint.Endpoint, dec kithttp.DecodeRequestFunc, enc kithttp.EncodeResponseFunc) {
+	var handle handleFunc = func(pattern string, e kitendpoint.Endpoint, dec kithttp.DecodeRequestFunc, enc kithttp.EncodeResponseFunc) {
 		mux.Handle(pattern, protect(serve(e, dec, enc)))
 	}
-	handle("GET /api/v1/projects", eps.ListProjects, decodeListProjects, encodeProjectPage)
-	handle("POST /api/v1/projects", eps.CreateProject, decodeCreateProject, encodeProject(http.StatusCreated))
-	handle("GET /api/v1/projects/{id}", eps.GetProject, decodeGetProject, encodeProject(http.StatusOK))
-	handle("PATCH /api/v1/projects/{id}", eps.UpdateProject, decodeUpdateProject, encodeProject(http.StatusOK))
-	handle("DELETE /api/v1/projects/{id}", eps.DeleteProject, decodeDeleteProject, encodeNoContent)
-	handle("GET /api/v1/projects/{id}/members", eps.ListMembers, decodeListMembers, encodeMemberPage)
-	handle("DELETE /api/v1/projects/{id}/members/{uid}", eps.RemoveMember, decodeRemoveMember, encodeNoContent)
-	handle("POST /api/v1/projects/{id}/leave", eps.LeaveProject, decodeLeaveProject, encodeNoContent)
+	p := eps.Projects
+	handle("GET /api/v1/projects", p.ListProjects, decodeListProjects, encodeProjectPage)
+	handle("POST /api/v1/projects", p.CreateProject, decodeCreateProject, encodeProject(http.StatusCreated))
+	handle("GET /api/v1/projects/{id}", p.GetProject, decodeGetProject, encodeProject(http.StatusOK))
+	handle("PATCH /api/v1/projects/{id}", p.UpdateProject, decodeUpdateProject, encodeProject(http.StatusOK))
+	handle("DELETE /api/v1/projects/{id}", p.DeleteProject, decodeDeleteProject, encodeNoContent)
+	handle("GET /api/v1/projects/{id}/members", p.ListMembers, decodeListMembers, encodeMemberPage)
+	handle("DELETE /api/v1/projects/{id}/members/{uid}", p.RemoveMember, decodeRemoveMember, encodeNoContent)
+	handle("POST /api/v1/projects/{id}/leave", p.LeaveProject, decodeLeaveProject, encodeNoContent)
 	handle("GET /api/v1/projects/{id}/invitations",
-		eps.ListProjectInvitations, decodeListProjectInvitations, encodeInvitationPage)
+		p.ListProjectInvitations, decodeListProjectInvitations, encodeInvitationPage)
 	handle("POST /api/v1/projects/{id}/invitations",
-		eps.CreateInvitation, decodeCreateInvitation, encodeInvitation(http.StatusCreated))
+		p.CreateInvitation, decodeCreateInvitation, encodeInvitation(http.StatusCreated))
 	handle("DELETE /api/v1/projects/{id}/invitations/{iid}",
-		eps.CancelInvitation, decodeCancelInvitation, encodeNoContent)
-	handle("GET /api/v1/invitations", eps.ListMyInvitations, decodeListMyInvitations, encodeInvitationPage)
+		p.CancelInvitation, decodeCancelInvitation, encodeNoContent)
+	handle("GET /api/v1/invitations", p.ListMyInvitations, decodeListMyInvitations, encodeInvitationPage)
 	handle("POST /api/v1/invitations/{iid}/accept",
-		eps.AcceptInvitation, decodeAcceptInvitation, encodeInvitation(http.StatusOK))
+		p.AcceptInvitation, decodeAcceptInvitation, encodeInvitation(http.StatusOK))
 	handle("POST /api/v1/invitations/{iid}/decline",
-		eps.DeclineInvitation, decodeDeclineInvitation, encodeInvitation(http.StatusOK))
+		p.DeclineInvitation, decodeDeclineInvitation, encodeInvitation(http.StatusOK))
+
+	registerTodoRoutes(handle, eps.Todos)
+	registerSubtaskRoutes(handle, eps.Subtasks)
+	registerTrashRoutes(handle, eps.Trash)
 
 	docs := swaggerui.Handler("/docs/todo/", openapi.TodoYAML, "todo.yaml")
 	mux.Handle("GET /docs/todo/", docs)

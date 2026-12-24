@@ -13,8 +13,8 @@ const Version = 1
 // Type names what happened.
 type Type string
 
-// The event types. The data of the types emitted in S4 is defined here, and the
-// rest are defined in S5 and S6.
+// The event types. The data of each is the struct of its name with the suffix
+// Data.
 const (
 	ProjectCreated  Type = "ProjectCreated"
 	ProjectUpdated  Type = "ProjectUpdated"
@@ -34,9 +34,12 @@ const (
 	TodoAssigned Type = "TodoAssigned"
 	TodoTrashed  Type = "TodoTrashed"
 	TodoRestored Type = "TodoRestored"
+	TodoPurged   Type = "TodoPurged"
 
 	SubtaskAdded   Type = "SubtaskAdded"
+	SubtaskUpdated Type = "SubtaskUpdated"
 	SubtaskToggled Type = "SubtaskToggled"
+	SubtaskMoved   Type = "SubtaskMoved"
 	SubtaskDeleted Type = "SubtaskDeleted"
 )
 
@@ -71,6 +74,11 @@ type ProjectUpdatedData struct {
 
 // ProjectTrashedData is the data of ProjectTrashed.
 type ProjectTrashedData struct {
+	Name string `json:"name"`
+}
+
+// ProjectRestoredData is the data of ProjectRestored.
+type ProjectRestoredData struct {
 	Name string `json:"name"`
 }
 
@@ -116,4 +124,85 @@ type TodoAssignedData struct {
 	Title              string  `json:"title"`
 	AssigneeID         *string `json:"assignee_id"`
 	PreviousAssigneeID *string `json:"previous_assignee_id"`
+}
+
+// TodoCreatedData is the data of TodoCreated. A nil pointer marshals to null.
+type TodoCreatedData struct {
+	TodoID   string  `json:"todo_id"`
+	Title    string  `json:"title"`
+	Status   string  `json:"status"`
+	Priority string  `json:"priority"`
+	DueDate  *string `json:"due_date"` // as sqlitex.FormatTime writes it
+}
+
+// TodoUpdatedData is the data of TodoUpdated, with the values after the change.
+type TodoUpdatedData struct {
+	TodoID   string  `json:"todo_id"`
+	Title    string  `json:"title"`
+	Priority string  `json:"priority"`
+	DueDate  *string `json:"due_date"` // as sqlitex.FormatTime writes it
+}
+
+// TodoMovedData is the data of TodoMoved. The statuses are equal for a reorder
+// within a column.
+type TodoMovedData struct {
+	TodoID         string `json:"todo_id"`
+	Title          string `json:"title"`
+	Status         string `json:"status"`
+	PreviousStatus string `json:"previous_status"`
+}
+
+// TodoTrashedData is the data of TodoTrashed.
+type TodoTrashedData struct {
+	TodoID string `json:"todo_id"`
+	Title  string `json:"title"`
+}
+
+// TodoRestoredData is the data of TodoRestored.
+type TodoRestoredData struct {
+	TodoID string `json:"todo_id"`
+	Title  string `json:"title"`
+	Status string `json:"status"` // the column that it returned to
+}
+
+// TodoPurgedData is the data of TodoPurged.
+type TodoPurgedData struct {
+	TodoID string `json:"todo_id"`
+	Title  string `json:"title"`
+}
+
+// SubtaskAddedData is the data of SubtaskAdded.
+type SubtaskAddedData struct {
+	TodoID    string `json:"todo_id"`
+	SubtaskID string `json:"subtask_id"`
+	Title     string `json:"title"`
+}
+
+// SubtaskUpdatedData is the data of SubtaskUpdated, with the new title.
+type SubtaskUpdatedData struct {
+	TodoID    string `json:"todo_id"`
+	SubtaskID string `json:"subtask_id"`
+	Title     string `json:"title"`
+}
+
+// SubtaskToggledData is the data of SubtaskToggled, with the new state.
+type SubtaskToggledData struct {
+	TodoID    string `json:"todo_id"`
+	SubtaskID string `json:"subtask_id"`
+	Title     string `json:"title"`
+	Done      bool   `json:"done"`
+}
+
+// SubtaskMovedData is the data of SubtaskMoved.
+type SubtaskMovedData struct {
+	TodoID    string `json:"todo_id"`
+	SubtaskID string `json:"subtask_id"`
+	Title     string `json:"title"`
+}
+
+// SubtaskDeletedData is the data of SubtaskDeleted.
+type SubtaskDeletedData struct {
+	TodoID    string `json:"todo_id"`
+	SubtaskID string `json:"subtask_id"`
+	Title     string `json:"title"`
 }

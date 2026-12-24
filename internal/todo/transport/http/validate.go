@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -73,6 +74,23 @@ func (v *validation) identifier(field, value string) {
 		return
 	}
 	v.length(field, value, 3, 254)
+}
+
+// nullableString reads a field that decodeBody accepts as null. raw is nil if
+// the field was omitted. The result is unset if the value is of another type.
+func (v *validation) nullableString(field string, raw json.RawMessage) model.Nullable[string] {
+	if raw == nil {
+		return model.Nullable[string]{}
+	}
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		v.add(field, "must be a string or null")
+		return model.Nullable[string]{}
+	}
+	if value == nil {
+		return model.Nullable[string]{Set: true, Null: true}
+	}
+	return model.Nullable[string]{Set: true, Value: *value}
 }
 
 // page reads the cursor and limit parameters. A limit is never clamped.

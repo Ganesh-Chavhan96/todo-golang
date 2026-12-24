@@ -101,8 +101,8 @@ type (
 	EmptyResponse struct{}
 )
 
-// MakeEndpoints returns the endpoints of svc.
-func MakeEndpoints(svc model.Service) ProjectEndpoints {
+// MakeProjectEndpoints returns the endpoints of svc.
+func MakeProjectEndpoints(svc model.Service) ProjectEndpoints {
 	return ProjectEndpoints{
 		ListProjects: adapt(func(ctx context.Context, r ListProjectsRequest) (any, error) {
 			p, err := svc.ListProjects(ctx, r.UserID, r.Page)
