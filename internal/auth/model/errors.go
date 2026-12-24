@@ -2,7 +2,8 @@ package model
 
 import "errors"
 
-// The errors of the Store and the Service. Match them with errors.Is.
+// The errors of the Store. Match them with errors.Is. The Service maps them to
+// *apperr.Error, as its doc comment says, so the transports never see them.
 var (
 	ErrNotFound     = errors.New("not found")
 	ErrTokenInvalid = errors.New("refresh token is unknown or expired")

@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -36,12 +37,24 @@ type SignerOptions struct {
 	Now func() time.Time // nil means time.Now
 }
 
-// SignedToken is an access token and what identifies it.
+// SignedToken is an access token and what identifies it. It logs and prints
+// without the token.
 type SignedToken struct {
 	Token     string `json:"-"`
 	JTI       string
 	ExpiresAt time.Time
 }
+
+// LogValue implements slog.LogValuer.
+func (t SignedToken) LogValue() slog.Value {
+	return slog.GroupValue(slog.String("jti", t.JTI), slog.Time("expires_at", t.ExpiresAt))
+}
+
+// String implements fmt.Stringer.
+func (t SignedToken) String() string { return t.LogValue().String() }
+
+// GoString implements fmt.GoStringer.
+func (t SignedToken) GoString() string { return t.String() }
 
 // Signer signs access tokens with one key.
 type Signer struct {
