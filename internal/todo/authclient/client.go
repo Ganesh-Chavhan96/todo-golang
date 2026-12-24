@@ -43,6 +43,25 @@ type Config struct {
 	Logger *slog.Logger
 }
 
+// LogValue implements slog.LogValuer. A Config logs and prints without the token.
+func (c Config) LogValue() slog.Value {
+	token := ""
+	if c.Token != "" {
+		token = "[REDACTED]"
+	}
+	return slog.GroupValue(
+		slog.String("token", token),
+		slog.Duration("timeout", c.Timeout),
+		slog.Bool("tracing", c.Tracing),
+	)
+}
+
+// String implements fmt.Stringer.
+func (c Config) String() string { return c.LogValue().String() }
+
+// GoString implements fmt.GoStringer.
+func (c Config) GoString() string { return c.String() }
+
 // Client is a model.UserDirectory that calls the auth service over gRPC. Its
 // errors are those of model.UserDirectory, except that a call whose context is
 // canceled returns context.Canceled.
@@ -70,6 +89,9 @@ func New(target string, cfg Config, opts ...grpc.DialOption) (*Client, error) {
 
 	dial := []grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		// The call is plaintext and carries the service token, so it must not
+		// go through a proxy from HTTPS_PROXY.
+		grpc.WithNoProxy(),
 		grpc.WithChainUnaryInterceptor(bearerToken(cfg.Token)),
 	}
 	if cfg.Tracing {
