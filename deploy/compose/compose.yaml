@@ -88,6 +88,17 @@ services:
     # Longer than SHUTDOWN_TIMEOUT, plus the flush of the last traces.
     stop_grace_period: 35s
 
+  web:
+    build:
+      context: ../../web
+    # Rebuild on every "up", so that the container runs the current code.
+    pull_policy: build
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5173/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   traefik:
     image: traefik:v3.8.3
     command:

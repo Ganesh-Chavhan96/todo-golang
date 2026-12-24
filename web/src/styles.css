@@ -1,0 +1,160 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1c2030;
+  background: #f4f5f8;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 70rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+main.narrow {
+  max-width: 24rem;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 1rem;
+  background: #fff;
+  border-bottom: 1px solid #d5d8e0;
+}
+
+.topbar span {
+  margin-right: 0.75rem;
+}
+
+a {
+  color: #1d4ed8;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid #767d8f;
+  border-radius: 0.35rem;
+}
+
+button {
+  cursor: pointer;
+  background: #fff;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.panel {
+  background: #fff;
+  border: 1px solid #d5d8e0;
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+}
+
+.meta {
+  color: #555c6e;
+  font-size: 0.875rem;
+  margin: 0.25rem 0;
+}
+
+.panel > .meta {
+  margin-left: 0.5rem;
+}
+
+.error {
+  color: #a11212;
+}
+
+.notice {
+  background: #fff5d6;
+  border: 1px solid #d9b44a;
+  border-radius: 0.35rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.column {
+  background: #e9ebf1;
+  border: 2px solid transparent;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+
+.column.over {
+  border-color: #1d4ed8;
+}
+
+.card {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  background: #fff;
+  border: 1px solid #d5d8e0;
+  border-radius: 0.35rem;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.card.dragging {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 20%);
+}
+
+.handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+.subtask {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.subtask label {
+  flex-direction: row;
+  align-items: center;
+  margin: 0.25rem 0;
+}
+
+.done {
+  text-decoration: line-through;
+}
