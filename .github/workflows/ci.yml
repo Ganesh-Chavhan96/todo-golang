@@ -183,6 +183,23 @@ jobs:
           push: false
           archive: false
           pr_comment: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      # internal/gen is committed, so it must be what the .proto files and the
+      # plugin versions in buf.gen.yaml produce. The buf action above puts buf
+      # on the PATH. git status catches generated files that weren't committed.
+      - name: Check that the generated code is up to date
+        run: |
+          buf generate
+          changes=$(git status --porcelain --untracked-files=all -- internal/gen)
+          if [ -n "$changes" ]; then
+            echo "::error::internal/gen is out of date. Run 'buf generate' and commit the result."
+            echo "$changes"
+            git diff -- internal/gen
+            exit 1
+          fi
 
   openapi:
     needs: detect
