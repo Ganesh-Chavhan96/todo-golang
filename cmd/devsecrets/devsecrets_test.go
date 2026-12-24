@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -82,5 +83,35 @@ func TestRunOverwrite(t *testing.T) {
 	replaced, err := os.ReadFile(env) // #nosec G304 -- a path in the test directory
 	if err != nil || bytes.Equal(replaced, first) {
 		t.Errorf("force did not replace the env file: %v", err)
+	}
+}
+
+func TestRunModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores the permission bits")
+	}
+	dir := t.TempDir()
+	secrets := filepath.Join(dir, "secrets")
+	// An existing directory with wider permissions must be narrowed.
+	if err := os.Mkdir(secrets, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(dir, false); err != nil {
+		t.Fatal(err)
+	}
+
+	for path, want := range map[string]os.FileMode{
+		secrets:                    0o700,
+		filepath.Join(dir, ".env"): 0o600,
+		filepath.Join(secrets, "jwt_private.pem"): 0o644,
+		filepath.Join(secrets, "jwt_public.pem"):  0o644,
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", path, got, want)
+		}
 	}
 }

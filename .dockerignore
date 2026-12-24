@@ -1,0 +1,36 @@
+# For builds that use the repository root as the context. Patterns without **/
+# match only at the root.
+
+# Version control, agent and editor files
+**/.git
+.claude
+.specify
+**/.vscode
+**/.idea
+**/*.swp
+
+# Secrets and local data
+deploy/compose/secrets
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.db
+**/*.db-wal
+**/*.db-shm
+
+# Dependencies and build output
+**/node_modules
+web/dist
+bin
+
+# Coverage and test output
+coverage
+web/coverage
+**/coverage.out
+**/coverage.html
+**/*.coverprofile
+**/*.coverage
+**/*.out
+**/*.test

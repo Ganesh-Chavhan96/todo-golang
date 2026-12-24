@@ -1,6 +1,10 @@
 // Command devsecrets creates the secrets that local development needs: the env
 // file for Docker Compose and the Ed25519 key pair that signs access tokens.
 // It refuses to overwrite existing files unless -force is set.
+//
+// Only the owner can read the env file. The key files are readable by everyone,
+// because app containers run as another user (UID 65532) and read them through a
+// bind mount. The secrets directory keeps other host users out.
 package main
 
 import (
@@ -33,6 +37,7 @@ func main() {
 type file struct {
 	path string
 	data []byte
+	mode fs.FileMode
 }
 
 // run writes all the files, or none of them if one already exists and force is
@@ -48,9 +53,9 @@ func run(dir string, force bool) error {
 	}
 	secrets := filepath.Join(dir, "secrets")
 	files := []file{
-		{filepath.Join(dir, ".env"), env},
-		{filepath.Join(secrets, "jwt_private.pem"), private},
-		{filepath.Join(secrets, "jwt_public.pem"), public},
+		{filepath.Join(dir, ".env"), env, 0o600},
+		{filepath.Join(secrets, "jwt_private.pem"), private, 0o644},
+		{filepath.Join(secrets, "jwt_public.pem"), public, 0o644},
 	}
 
 	if !force {
@@ -67,6 +72,11 @@ func run(dir string, force bool) error {
 	if err := os.MkdirAll(secrets, 0o700); err != nil {
 		return err
 	}
+	// MkdirAll leaves an existing directory as it is, and this one protects the
+	// readable private key.
+	if err := os.Chmod(secrets, 0o700); err != nil { // #nosec G302 -- a directory needs the execute bit
+		return err
+	}
 	for _, f := range files {
 		if err := write(f); err != nil {
 			return err
@@ -76,14 +86,18 @@ func run(dir string, force bool) error {
 	return nil
 }
 
-// write creates or replaces a file that only its owner can read. Windows ignores
+// write creates or replaces a file with exactly the mode of f. Windows ignores
 // the permission bits.
 func write(f file) error {
 	// Removing first means an existing file doesn't keep wider permissions.
 	if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return os.WriteFile(f.path, f.data, 0o600)
+	if err := os.WriteFile(f.path, f.data, 0o600); err != nil {
+		return err
+	}
+	// Chmod, unlike WriteFile, isn't narrowed by the umask.
+	return os.Chmod(f.path, f.mode)
 }
 
 func envFile() ([]byte, error) {
