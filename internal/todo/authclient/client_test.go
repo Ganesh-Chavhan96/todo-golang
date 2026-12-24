@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -122,6 +125,70 @@ func TestNewRejectsEmptyToken(t *testing.T) {
 	if c, err := authclient.New("passthrough:///bufnet", authclient.Config{}); err == nil {
 		_ = c.Close()
 		t.Fatal("New with an empty token succeeded")
+	}
+}
+
+func TestConfigRedactsToken(t *testing.T) {
+	cfg := authclient.Config{Token: token, Timeout: time.Second}
+	for _, v := range []any{cfg, &cfg, struct{ C authclient.Config }{cfg}} {
+		var out bytes.Buffer
+		fmt.Fprintf(&out, "%v %+v %#v %s\n", v, v, v, v)
+		slog.New(slog.NewJSONHandler(&out, nil)).Info("x", "config", v)
+		if strings.Contains(out.String(), token) {
+			t.Errorf("%T shows the token: %s", v, out.String())
+		}
+	}
+	if s := cfg.String(); !strings.Contains(s, "[REDACTED]") || !strings.Contains(s, "timeout=1s") {
+		t.Errorf("String() = %s", s)
+	}
+}
+
+// net/http reads the proxy variables once per process, so the call is made in a
+// child process that starts with HTTPS_PROXY set.
+func TestIgnoresProxy(t *testing.T) {
+	if os.Getenv("AUTHCLIENT_PROXY_CHILD") != "" {
+		// The host is not loopback, which is never proxied, and doesn't resolve.
+		client, err := authclient.New("dns:///auth.invalid:9091",
+			authclient.Config{Token: token, Timeout: time.Second})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		defer func() { _ = client.Close() }()
+		_, err = client.Lookup(t.Context(), "", "ann")
+		wantUnavailable(t, err)
+		return
+	}
+
+	proxy, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var used atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			conn, err := proxy.Accept()
+			if err != nil {
+				return
+			}
+			used.Store(true)
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = proxy.Close()
+		<-done
+	})
+
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestIgnoresProxy$") //nolint:gosec // the test binary itself
+	cmd.Env = append(os.Environ(), "AUTHCLIENT_PROXY_CHILD=1",
+		"HTTPS_PROXY=http://"+proxy.Addr().String(), "NO_PROXY=", "no_proxy=")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child: %v: %s", err, out)
+	}
+	if used.Load() {
+		t.Error("the client connected to the proxy")
 	}
 }
 
