@@ -34,3 +34,6 @@ web/coverage
 **/*.coverage
 **/*.out
 **/*.test
+
+# Personal agent notes
+**/CLAUDE.local.md

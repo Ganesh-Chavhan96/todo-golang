@@ -1,0 +1,17 @@
+# Image of the auth service. The build context is the repository root.
+FROM golang:1.27.2 AS build
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/auth ./cmd/auth \
+    && mkdir /out/data
+
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY --from=build /out/auth /auth
+# A new named volume takes its owner from here.
+COPY --from=build --chown=65532:65532 /out/data /data
+EXPOSE 8081 9091
+ENTRYPOINT ["/auth"]

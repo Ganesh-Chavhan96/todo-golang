@@ -1,11 +1,11 @@
 # Docker Compose
 
-Local infrastructure for development and integration tests. Run the commands from the repository root.
+Local infrastructure for development and integration tests, and the auth service. Run the commands from the repository root. Run `task secrets` once before the first `task up`.
 
 | Command | What it does |
 |---|---|
 | `task secrets` | Creates `deploy/compose/.env` and the JWT keys in `deploy/compose/secrets/` |
-| `task up` | Starts the stack and waits until every service is healthy |
+| `task up` | Builds the app images, starts the stack and waits until every service is healthy |
 | `task down` | Stops the stack and keeps the volumes |
 | `task logs` | Follows the logs |
 | `task ps` | Lists the services |
@@ -30,4 +30,21 @@ The OTel Collector accepts OTLP on `otel-collector:4317` (gRPC) and `:4318` (HTT
 
 ## App services
 
-`auth`, `todo` and the frontend (`web`) aren't in the stack yet. Until they join it, Traefik answers their routes with an error, and Prometheus shows the `auth` and `todo` targets as down. The names and ports that Traefik and Prometheus expect are `auth:8081`, `todo:8082` and `web:5173`.
+### Auth
+
+`auth` is built from `deploy/auth.Dockerfile`, with the repository root as the build context. Traefik routes `/api/v1/auth` and the Swagger UI at `/docs/auth/` to it, for example <http://127.0.0.1:8080/docs/auth/>. Ports 8081 and 9091 aren't published, so `/healthz`, `/readyz` and `/metrics` are reachable only inside the Compose network.
+
+- The database is in the `auth-data` volume
+- `INTERNAL_GRPC_TOKEN` comes from `.env`, so every `docker compose` command needs that file
+- `TRUSTED_PROXIES` is the subnet of the Compose network, `172.30.57.0/24`. If it clashes with a network on your host, change both values in `compose.yaml`
+- The health check runs `/auth healthcheck`, because the image has no shell
+
+### Key files
+
+Mount the key files one by one. A mount of the whole `secrets` directory is unreadable to the app containers: they run as UID 65532, and the directory is 0700. `auth` mounts `jwt_private.pem` only.
+
+The key files are 0644 so that the containers can read them. Keys that were created before that change stay 0600 until you run `task secrets -- -force`, which also replaces the values in `.env`.
+
+### Todo and web
+
+`todo` and the frontend (`web`) aren't in the stack yet. Until they join it, Traefik answers their routes with an error, and Prometheus shows the `todo` target as down. The names and ports that Traefik and Prometheus expect are `todo:8082` and `web:5173`.

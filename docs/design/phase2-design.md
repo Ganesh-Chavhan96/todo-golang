@@ -1,6 +1,6 @@
 # Phase 2 design
 
-Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch), 2026-12-24 (S2-5). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch), 2026-12-24 (S2-5), 2026-12-24 (S3). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
 
 ## Contents
 
@@ -12,6 +12,7 @@ Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch)
 6. [Resolved open questions](#6-resolved-open-questions)
 7. [Queue emulator](#7-queue-emulator)
 8. [Work items](#8-work-items)
+9. [Stage S3 decisions](#9-stage-s3-decisions)
 
 ## 1. Architecture
 
@@ -28,11 +29,11 @@ Tokens:
 
 | Item | Design |
 |---|---|
-| Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL |
+| Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL (`ACCESS_TOKEN_TTL`) |
 | Access token claims | `iss=todo-golang-auth`, `aud=todo-golang`, `sub` (user ID), `sid` (`family_id`), `jti`, `iat` and `exp` |
 | Key ID | `kid` is the RFC 7638 JWK thumbprint (base64url SHA-256) of the public key |
-| Refresh token | Lasts 7 days and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
-| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL equal to the token's remaining life |
+| Refresh token | Lasts 7 days (`REFRESH_TOKEN_TTL`) and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
+| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL of the token's remaining life plus the 30 s leeway, and at least 1 s |
 | Password change | Revokes all other refresh token families of the user; the current session is kept |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
 | JWT library | `github.com/golang-jwt/jwt/v5` v5.4.0 |
@@ -115,7 +116,7 @@ The repo is one Go module.
 | `api/openapi/` | `auth.yaml` and `todo.yaml` |
 | `api/proto/auth/v1/` | `auth.proto` |
 | `buf.yaml` | buf configuration |
-| `docs/design/` | `phase2-design.md`, `schema/auth.dbml`, `schema/todo.dbml`, `rate-limit.md` and `events.md` |
+| `docs/design/` | `phase2-design.md`, `grpc-auth.md`, `schema/auth.dbml`, `schema/todo.dbml`, `rate-limit.md` and `events.md` |
 | `docs/stories/` | User stories |
 | `test/e2e` | godog tests |
 | `test/load` | k6 scripts |
@@ -199,11 +200,12 @@ All errors use one JSON shape:
 | `unauthenticated` | 401 | |
 | `forbidden` | 403 | Members who lack the role |
 | `not_found` | 404 | Also returned to non-members |
+| `method_not_allowed` | 405 | A known path without that method. The response has an `Allow` header |
 | `conflict` | 409 | |
 | `payload_too_large` | 413 | The request body is over the limit in [Configuration](#configuration) |
 | `invalid_cursor` | 400 | |
 | `rate_limited` | 429 | |
-| `unavailable` | 503 | |
+| `unavailable` | 503 | Also returned when the deadline of a request expires |
 | `internal` | 500 | |
 
 ### HTTP conventions
@@ -213,7 +215,8 @@ All errors use one JSON shape:
 | Router | The standard library `ServeMux`. The metric `route` label is `r.Pattern` |
 | Request ID | Header `X-Request-ID`. An inbound value is kept if it matches `^[A-Za-z0-9._-]{1,64}$`, and replaced by a UUIDv7 otherwise. The response echoes it |
 | Client IP | `RemoteAddr`, unless it is in a `TRUSTED_PROXIES` CIDR. Then the rightmost `X-Forwarded-For` address that isn't trusted, or `RemoteAddr` if there is none or an entry read isn't an IP address |
-| Timeouts | Read header 5 s, read 10 s, write 30 s, idle 60 s and handler deadline 10 s |
+| Timeouts | Read header 5 s, read 10 s, write 30 s, idle 60 s and handler deadline 10 s. An expired deadline is 503 `unavailable` |
+| Client gone | If the client goes away, nothing is sent. The access log and `http_requests_total` record 499, which isn't part of the API |
 
 Metrics:
 
@@ -224,9 +227,11 @@ Metrics:
 | `ratelimit_fail_open_total` | `limiter` |
 | `authn_revocation_errors_total` | None |
 
-Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server. How the services start while Valkey is down is decided in S3 ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)).
+Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server. The services start while Valkey is down ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)): the client connects on a later command, `/readyz` returns 503 until Valkey answers, and the [fail policy](#fail-policy) applies.
 
 Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. The config types also log and print without their secrets (`String`, `GoString`, `LogValue`, and `json:"-"` on secret fields).
+
+Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. The full address is used only in the short-lived per-IP login rate limit key in Valkey. The error log of the HTTP server drops addresses.
 
 ### Cursor
 
@@ -273,17 +278,20 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 | `HTTP_ADDR` | Both | auth `:8081`, todo `:8082` | REST listen address |
 | `GRPC_ADDR` | auth | `:9091` | gRPC listen address |
 | `DB_PATH` | Both | auth `/data/auth.db`, todo `/data/todo.db` | SQLite database file |
-| `VALKEY_ADDR` | Both | `valkey:6379` | Valkey address |
+| `VALKEY_ADDR` | Both | `valkey:6379` | Valkey address. The server doesn't have to be up at startup |
 | `TRUSTED_PROXIES` | Both | Empty | Comma-separated CIDR list of proxies whose `X-Forwarded-For` is trusted |
 | `LOG_LEVEL` | Both | `info` | Log level |
 | `LOG_FORMAT` | Both | `json` | `json` or `text` |
 | `SHUTDOWN_TIMEOUT` | Both | `15s` | Time limit for graceful shutdown |
 | `CURSOR_HMAC_KEYS` | todo | None (required) | `v1:<base64>,v0:<base64>`. The current key is first, and older keys only verify |
-| `JWT_PRIVATE_KEY_FILE` | auth | None | Ed25519 private key, PKCS#8 PEM |
-| `JWT_PUBLIC_KEY_FILE` | todo | None | Ed25519 public key, PKIX PEM |
+| `ACCESS_TOKEN_TTL` | auth | `15m` | Lifetime of an access token. At least 1 s, and less than `REFRESH_TOKEN_TTL` |
+| `REFRESH_TOKEN_TTL` | auth | `168h` | Lifetime of a refresh token. At least 1 s |
+| `JWT_PRIVATE_KEY_FILE` | auth | None (required) | Ed25519 private key, PKCS#8 PEM |
+| `JWT_PUBLIC_KEY_FILE` | todo | None (required) | Ed25519 public key, PKIX PEM |
 | `AUTH_GRPC_ADDR` | todo | `auth:9091` | Address of the auth gRPC server |
-| `INTERNAL_GRPC_TOKEN`, `INTERNAL_GRPC_TOKEN_PREVIOUS` | Both | None | Service token; see [grpc-auth.md](grpc-auth.md) |
-| `SQS_QUEUE_URL` | todo | None | URL of the events queue |
+| `INTERNAL_GRPC_TOKEN` | Both | None (required) | Service token, at least 43 characters; see [grpc-auth.md](grpc-auth.md) |
+| `INTERNAL_GRPC_TOKEN_PREVIOUS` | Both | None | The token being rotated out |
+| `SQS_QUEUE_URL` | todo | None (required) | URL of the events queue |
 | `AWS_ENDPOINT_URL_SQS` | todo | None | SQS endpoint |
 | `RL_LOGIN_ACCT_PER_MIN` | auth | 5 | Login attempts per minute per account |
 | `RL_LOGIN_IP_PER_MIN` | auth | 20 | Login attempts per minute per IP address |
@@ -355,7 +363,7 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 - `node-address.host` is `*`, so queue URLs take the host and port of the request and work both from the host machine and from containers ([#71](https://github.com/Ganesh-Chavhan96/todo-golang/issues/71))
 - The integration tests of `sqsx` cover FIFO, deduplication, the dead-letter queue, trace propagation and the JSON protocol of the SDK on queues that each test creates and deletes. On the configured queues, they check the URL format and the redrive policy without consuming messages
 - Docker Compose and CI load the queues from `deploy/compose/elasticmq.conf`
-- Docker Compose has the infrastructure only. S3 and S4 add the `auth` and `todo` services with their Dockerfiles, and S7 adds the frontend. See the [Compose README](../../deploy/compose/README.md)
+- Docker Compose has the infrastructure and, from S3, the `auth` service. S4 adds `todo` with its Dockerfile, and S7 adds the frontend. See the [Compose README](../../deploy/compose/README.md)
 
 ## 8. Work items
 
@@ -407,3 +415,23 @@ Go tests are split by build tag:
 | `e2e` | godog black-box tests, run only from S8 |
 
 Each stage has an acceptance check from the approved plan, for example: lint passes, migrations apply, Gherkin passes, cursor tests show no duplicate or skipped records, and the load test runs at least 1,000,000 requests.
+
+## 9. Stage S3 decisions
+
+| ID | Decision |
+|---|---|
+| D1 | A revocation lasts for the remaining life of the token plus the 30 s leeway, and at least 1 s |
+| D2 | A known path without the method gets 405 `method_not_allowed`, with an `Allow` header |
+| D3 | An expired deadline gets 503 `unavailable`. A client that went away is recorded as 499 |
+| D4 | `ACCESS_TOKEN_TTL` defaults to 15m and `REFRESH_TOKEN_TTL` to 168h. Both are at least 1 s, and the access TTL is the shorter one |
+| D5 | Emails are stored and looked up in lowercase |
+| D6 | The number of argon2id hashes that run at once is bounded by `GOMAXPROCS` |
+| D7 | The services start while Valkey is down ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)) |
+| D8 | `JWT_PRIVATE_KEY_FILE`, `JWT_PUBLIC_KEY_FILE` and `SQS_QUEUE_URL` are required |
+| D9 | The development key files are 0644 in a 0700 directory, and containers mount them one by one |
+| D10 | Logout revokes the refresh token family of the session and the access token. It needs Valkey, and gets 503 without it |
+| D11 | Reusing a rotated refresh token revokes its whole family and gets 401 |
+| D12 | The REST models are generated from the OpenAPI specs with oapi-codegen (models only) |
+| D13 | The login rate limit is applied in the service, which knows the account |
+| D14 | Swagger UI 5.36.0 is embedded in the binary |
+| D15 | Images are distroless, and the service binary has a `healthcheck` subcommand, since there is no shell |
