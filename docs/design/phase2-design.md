@@ -231,7 +231,7 @@ Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fai
 
 Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. The config types also log and print without their secrets (`String`, `GoString`, `LogValue`, and `json:"-"` on secret fields).
 
-Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. The full address is used only in the short-lived per-IP login rate limit key in Valkey. The error log of the HTTP server drops addresses.
+Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. Outside logs, the full address is in the short-lived per-IP login rate limit key in Valkey and in the `client.address` and `network.peer.address` attributes of traces ([#78](https://github.com/Ganesh-Chavhan96/todo-golang/issues/78)). The error log of the HTTP server drops addresses.
 
 ### Cursor
 
