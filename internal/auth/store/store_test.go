@@ -355,14 +355,15 @@ func TestRotateRefreshTokenInvalid(t *testing.T) {
 }
 
 func TestRotateRefreshTokenConcurrent(t *testing.T) {
+	const rotations = 16
 	s := newStore(t)
 	u := createUser(t, s, "alice")
 
 	for i := range 20 {
 		first := insertToken(t, s, fmt.Sprintf("first%d", i), u.ID, fmt.Sprintf("f%d", i))
-		nexts := []model.RefreshToken{
-			testToken(fmt.Sprintf("a%d", i), "", ""),
-			testToken(fmt.Sprintf("b%d", i), "", ""),
+		nexts := make([]model.RefreshToken, rotations)
+		for j := range nexts {
+			nexts[j] = testToken(fmt.Sprintf("next%d-%d", i, j), "", "")
 		}
 		errs := make([]error, len(nexts))
 		start := make(chan struct{})
@@ -376,15 +377,86 @@ func TestRotateRefreshTokenConcurrent(t *testing.T) {
 		close(start)
 		wg.Wait()
 
-		winner := 0
-		if errs[0] != nil {
-			winner = 1
+		var winners, losers []string // token hashes of nexts
+		for j, next := range nexts {
+			switch err := errs[j]; {
+			case err == nil:
+				winners = append(winners, next.TokenHash)
+			case errors.Is(err, model.ErrTokenReuse):
+				losers = append(losers, next.TokenHash)
+			default:
+				// SQLITE_BUSY or any other error.
+				t.Fatalf("rotation %d: error = %v, want nil or ErrTokenReuse", j, err)
+			}
 		}
-		if errs[winner] != nil || !errors.Is(errs[1-winner], model.ErrTokenReuse) {
-			t.Fatalf("errors = %v, want one nil and one ErrTokenReuse", errs)
+		if len(winners) != 1 {
+			t.Fatalf("errors = %v, want exactly one success", errs)
 		}
+		// The family is fully revoked, and only the winner stored its token.
 		wantRevokedAt(t, s, first.TokenHash, base)
-		wantRevokedAt(t, s, nexts[winner].TokenHash, base)
+		wantRevokedAt(t, s, winners[0], base)
+		for _, hash := range losers {
+			if _, err := s.RefreshTokenByHash(t.Context(), hash); !errors.Is(err, model.ErrNotFound) {
+				t.Errorf("%s: error = %v, want ErrNotFound", hash, err)
+			}
+		}
+	}
+}
+
+func TestRotateRefreshTokenReuseOfRevokedExpired(t *testing.T) {
+	s := newStore(t)
+	u := createUser(t, s, "alice")
+	first := insertToken(t, s, "t1", u.ID, "f1")
+	sibling := insertToken(t, s, "t2", u.ID, "f1")
+	// Revoked but not replaced. A token added to the family afterwards shows
+	// that the rotation revokes the family again.
+	if err := s.RevokeFamily(t.Context(), "f1", base); err != nil {
+		t.Fatal(err)
+	}
+	late := insertToken(t, s, "t3", u.ID, "f1")
+
+	now := model.TruncateTime(first.ExpiresAt).Add(time.Hour)
+	_, err := s.RotateRefreshToken(t.Context(), first.TokenHash, testToken("t4", "", ""), now)
+	if !errors.Is(err, model.ErrTokenReuse) {
+		t.Fatalf("error = %v, want ErrTokenReuse", err)
+	}
+	// The revocation is committed, and earlier revocations are kept.
+	wantRevokedAt(t, s, late.TokenHash, now)
+	wantRevokedAt(t, s, first.TokenHash, base)
+	wantRevokedAt(t, s, sibling.TokenHash, base)
+}
+
+func TestRotateRefreshTokenJustBeforeExpiry(t *testing.T) {
+	s := newStore(t)
+	u := createUser(t, s, "alice")
+	first := insertToken(t, s, "t1", u.ID, "f1")
+
+	now := model.TruncateTime(first.ExpiresAt).Add(-model.TimePrecision)
+	if _, err := s.RotateRefreshToken(t.Context(), first.TokenHash, testToken("t2", "", ""), now); err != nil {
+		t.Fatalf("error = %v, want nil", err)
+	}
+}
+
+func TestTokenErrorsHaveNoHash(t *testing.T) {
+	ctx := t.Context()
+	s := newStore(t)
+	u := createUser(t, s, "alice")
+	first := insertToken(t, s, "t1", u.ID, "f1")
+	taken := insertToken(t, s, "t2", u.ID, "f2")
+
+	dup := testToken("t3", u.ID, "f3")
+	dup.TokenHash = taken.TokenHash
+	insertErr := s.InsertRefreshToken(ctx, dup)
+	_, rotateErr := s.RotateRefreshToken(ctx, first.TokenHash, dup, base)
+
+	for _, err := range []error{insertErr, rotateErr} {
+		if err == nil || strings.Contains(err.Error(), taken.TokenHash) || strings.Contains(err.Error(), first.TokenHash) {
+			t.Errorf("error = %v, want an error without a hash", err)
+		}
+	}
+	// The failed rotation is rolled back.
+	if got := token(t, s, first.TokenHash); got.ReplacedBy != nil || got.RevokedAt != nil {
+		t.Errorf("token changed: RevokedAt = %v, ReplacedBy = %v", got.RevokedAt, got.ReplacedBy)
 	}
 }
 
