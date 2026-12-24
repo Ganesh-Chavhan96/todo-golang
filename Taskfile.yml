@@ -73,9 +73,14 @@ tasks:
 
   proto:
     desc: Lint the .proto files and generate code
+    # Lets ** match nested directories.
+    shopt: [globstar]
     cmds:
       - buf lint
-      - if [ -f buf.gen.yaml ]; then buf generate; fi
+      # Remove old output first, so that a deleted or renamed .proto file leaves
+      # no orphan behind. Other generators also write to internal/gen.
+      - rm -f internal/gen/**/*.pb.go
+      - buf generate
 
   openapi:lint:
     desc: Lint the OpenAPI specs

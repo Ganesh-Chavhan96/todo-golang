@@ -189,9 +189,12 @@ jobs:
           cache: true
       # internal/gen is committed, so it must be what the .proto files and the
       # plugin versions in buf.gen.yaml produce. The buf action above puts buf
-      # on the PATH. git status catches generated files that weren't committed.
+      # on the PATH. The .pb.go files are deleted first, so git status reports
+      # orphaned ones as deleted, besides modified and uncommitted files. Other
+      # generators also write to internal/gen, so nothing else is removed.
       - name: Check that the generated code is up to date
         run: |
+          if [ -d internal/gen ]; then find internal/gen -type f -name '*.pb.go' -delete; fi
           buf generate
           changes=$(git status --porcelain --untracked-files=all -- internal/gen)
           if [ -n "$changes" ]; then
