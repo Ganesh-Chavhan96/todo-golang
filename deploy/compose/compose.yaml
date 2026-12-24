@@ -1,8 +1,49 @@
-# Local infrastructure. The app services (auth, todo and web) are added in later
-# stages; see README.md.
+# Local infrastructure and the auth service. The todo and web services are added
+# in later stages; see README.md.
 name: todo-golang
 
 services:
+  auth:
+    build:
+      context: ../..
+      dockerfile: deploy/auth.Dockerfile
+    # Rebuild on every "up", so that the container runs the current code.
+    pull_policy: build
+    environment:
+      ENV: dev
+      DB_PATH: /data/auth.db
+      VALKEY_ADDR: valkey:6379
+      JWT_PRIVATE_KEY_FILE: /run/secrets/jwt_private.pem
+      # From .env, which "task secrets" writes.
+      INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:?run "task secrets" first}
+      INTERNAL_GRPC_TOKEN_PREVIOUS: ${INTERNAL_GRPC_TOKEN_PREVIOUS:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      # Traefik only. Without it, every client would have the address of
+      # Traefik. The whole subnet would include the gateway, which requests
+      # from the host come from.
+      TRUSTED_PROXIES: 172.30.57.250/32
+    volumes:
+      - auth-data:/data
+      # One file, not the directory, which only its owner can open.
+      - type: bind
+        source: ./secrets/jwt_private.pem
+        target: /run/secrets/jwt_private.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      valkey:
+        condition: service_healthy
+      otel-collector:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, /auth, healthcheck]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Longer than SHUTDOWN_TIMEOUT, plus the flush of the last traces.
+    stop_grace_period: 35s
+
   traefik:
     image: traefik:v3.8.3
     command:
@@ -22,6 +63,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      default:
+        # Fixed for TRUSTED_PROXIES of the app services.
+        ipv4_address: 172.30.57.250
 
   valkey:
     image: valkey/valkey:9.2.2
@@ -89,6 +134,14 @@ services:
       timeout: 3s
       retries: 10
 
+networks:
+  default:
+    ipam:
+      config:
+        # Pinned for the fixed address of Traefik.
+        - subnet: 172.30.57.0/24
+
 volumes:
+  auth-data:
   valkey-data:
   prometheus-data:
