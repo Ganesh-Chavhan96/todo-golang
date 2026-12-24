@@ -1,4 +1,4 @@
-// Package authn verifies access tokens and their revocation.
+// Package authn signs, verifies and revokes access tokens.
 package authn
 
 import (
@@ -20,7 +20,7 @@ import (
 const (
 	issuer   = "todo-golang-auth"
 	audience = "todo-golang"
-	leeway   = 30 * time.Second
+	leeway   = 30 * time.Second // also extends the life of a revocation
 )
 
 // Principal is the user and session of a verified access token.

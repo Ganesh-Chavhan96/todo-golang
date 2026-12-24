@@ -51,6 +51,8 @@ func (a Auth) LogValue() slog.Value {
 	return slog.GroupValue(append(a.attrs(),
 		slog.String("grpc_addr", a.GRPCAddr),
 		slog.String("jwt_private_pem_file", a.JWTPrivateKeyFile),
+		slog.Duration("access_ttl", a.AccessTokenTTL),
+		slog.Duration("refresh_ttl", a.RefreshTokenTTL),
 		slog.Int("login_acct_per_min", a.LoginAcctPerMin),
 		slog.Int("login_ip_per_min", a.LoginIPPerMin),
 	)...)

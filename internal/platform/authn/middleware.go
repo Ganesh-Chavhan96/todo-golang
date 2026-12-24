@@ -2,6 +2,7 @@ package authn
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -21,7 +22,8 @@ func FromContext(ctx context.Context) (Principal, bool) {
 // Middleware requires a valid, unrevoked bearer token and puts its Principal in
 // the context. Errors go to writeErr, such as httpx.WriteError. A failed
 // revocation check is 503, and counts in authn_revocation_errors_total on the
-// global meter provider.
+// global meter provider. If the request is canceled during the check, writeErr
+// gets context.Canceled and nothing is counted.
 func Middleware(v *Verifier, revocations Revocations, writeErr func(http.ResponseWriter, *http.Request, error)) func(http.Handler) http.Handler {
 	// The counter is a no-op if it can't be made, and the error is reported to
 	// the OpenTelemetry error handler.
@@ -52,6 +54,11 @@ func Middleware(v *Verifier, revocations Revocations, writeErr func(http.Respons
 			}
 			revoked, err := revocations.IsRevoked(r.Context(), p.JTI)
 			if err != nil {
+				// The client went away, so the check didn't fail.
+				if ctxErr := r.Context().Err(); errors.Is(ctxErr, context.Canceled) {
+					writeErr(w, r, ctxErr)
+					return
+				}
 				failures.Add(r.Context(), 1)
 				e := apperr.Unavailable("try again later")
 				e.Err = err

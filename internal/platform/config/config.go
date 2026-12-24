@@ -17,6 +17,7 @@ import (
 const (
 	minGRPCTokenLen  = 43
 	minCursorKeySize = 32
+	minTokenTTL      = time.Second // token responses give lifetimes in whole seconds
 )
 
 // Common is the configuration that both services use.
@@ -43,6 +44,8 @@ type Auth struct {
 
 	GRPCAddr          string
 	JWTPrivateKeyFile string
+	AccessTokenTTL    time.Duration // less than RefreshTokenTTL
+	RefreshTokenTTL   time.Duration
 	LoginAcctPerMin   int
 	LoginIPPerMin     int
 }
@@ -73,9 +76,14 @@ func LoadAuth(lookup LookupFunc) (Auth, error) {
 	cfg := Auth{
 		Common:            l.common(":8081", "/data/auth.db"),
 		GRPCAddr:          l.str("GRPC_ADDR", ":9091"),
-		JWTPrivateKeyFile: l.str("JWT_PRIVATE_KEY_FILE", ""),
+		JWTPrivateKeyFile: l.required("JWT_PRIVATE_KEY_FILE"),
+		AccessTokenTTL:    l.tokenTTL("ACCESS_TOKEN_TTL", 15*time.Minute),
+		RefreshTokenTTL:   l.tokenTTL("REFRESH_TOKEN_TTL", 7*24*time.Hour),
 		LoginAcctPerMin:   l.positiveInt("RL_LOGIN_ACCT_PER_MIN", 5),
 		LoginIPPerMin:     l.positiveInt("RL_LOGIN_IP_PER_MIN", 20),
+	}
+	if cfg.AccessTokenTTL >= cfg.RefreshTokenTTL {
+		l.fail("ACCESS_TOKEN_TTL", "%s is not less than REFRESH_TOKEN_TTL (%s)", cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 	}
 	if err := errors.Join(l.errs...); err != nil {
 		return Auth{}, err
@@ -89,9 +97,9 @@ func LoadTodo(lookup LookupFunc) (Todo, error) {
 	cfg := Todo{
 		Common:           l.common(":8082", "/data/todo.db"),
 		CursorKeys:       l.cursorKeys("CURSOR_HMAC_KEYS"),
-		JWTPublicKeyFile: l.str("JWT_PUBLIC_KEY_FILE", ""),
+		JWTPublicKeyFile: l.required("JWT_PUBLIC_KEY_FILE"),
 		AuthGRPCAddr:     l.str("AUTH_GRPC_ADDR", "auth:9091"),
-		SQSQueueURL:      l.str("SQS_QUEUE_URL", ""),
+		SQSQueueURL:      l.required("SQS_QUEUE_URL"),
 		SQSEndpointURL:   l.str("AWS_ENDPOINT_URL_SQS", ""),
 	}
 	if err := errors.Join(l.errs...); err != nil {
@@ -116,6 +124,14 @@ func (l *loader) str(name, def string) string {
 		return v
 	}
 	return def
+}
+
+func (l *loader) required(name string) string {
+	v := l.str(name, "")
+	if v == "" {
+		l.fail(name, "is required")
+	}
+	return v
 }
 
 func (l *loader) common(httpAddr, dbPath string) Common {
@@ -166,6 +182,15 @@ func (l *loader) positiveDuration(name string, def time.Duration) time.Duration 
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
 		l.fail(name, "%q is not a positive duration", v)
+		return def
+	}
+	return d
+}
+
+func (l *loader) tokenTTL(name string, def time.Duration) time.Duration {
+	d := l.positiveDuration(name, def)
+	if d < minTokenTTL {
+		l.fail(name, "%s is less than %s", d, minTokenTTL)
 		return def
 	}
 	return d

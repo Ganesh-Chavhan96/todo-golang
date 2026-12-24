@@ -3,8 +3,8 @@ package valkeyx
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"net"
 
 	"github.com/valkey-io/valkey-go"
 )
@@ -14,29 +14,27 @@ type Client struct {
 	valkey.Client
 }
 
-// New connects to the server at addr and pings it, so that an unreachable
-// server is an error.
-func New(ctx context.Context, addr string) (*Client, error) {
-	if addr == "" {
-		return nil, errors.New("connect to valkey: empty address")
+// New returns a client of the server at addr, which must be host:port. An
+// unreachable server is not an error, so that the services start while Valkey is
+// down: the client connects on a later command. Use Ping to check the server.
+func New(_ context.Context, addr string) (*Client, error) {
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return nil, fmt.Errorf("connect to valkey: %w", err)
 	}
 	vc, err := valkey.NewClient(valkey.ClientOption{
 		InitAddress:       []string{addr},
 		ForceSingleClient: true,
 		DisableCache:      true, // client-side caching is not used
 	})
-	if err != nil {
+	// With ForceSingleClient, a failed first dial returns a usable client too.
+	if vc == nil {
 		return nil, fmt.Errorf("connect to valkey at %s: %w", addr, err)
 	}
-	c := &Client{Client: vc}
-	if err := c.Ping(ctx); err != nil {
-		c.Close()
-		return nil, err
-	}
-	return c, nil
+	return &Client{Client: vc}, nil
 }
 
-// Ping checks that the server answers.
+// Ping checks that the server answers. valkey-go retries while the server is
+// down, so ctx should have a deadline.
 func (c *Client) Ping(ctx context.Context) error {
 	if err := c.Do(ctx, c.B().Ping().Build()).Error(); err != nil {
 		return fmt.Errorf("ping valkey: %w", err)
