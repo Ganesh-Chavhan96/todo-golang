@@ -102,7 +102,7 @@ type Store interface {
 //	Wrong credentials in Login                        unauthenticated (401)
 //	Rate limit exceeded                               rate_limited (429)
 //	Wrong current password in ChangePassword          validation_failed (400) on current_password
-//	Failed revocation write in Logout                 unavailable (503)
+//	Failed Valkey revocation write in Logout          unavailable (503), a SQLite failure is internal
 //	No argon2 slot before the deadline of ctx         unavailable (503)
 //
 // The details of a conflict are one apperr.Detail, whose Field is "email" or
@@ -124,8 +124,9 @@ type Service interface {
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
 	// Logout revokes the family of refreshToken and the access token of p. An
 	// unknown, expired or revoked refresh token, or one of another user, is
-	// ignored, and the access token is still revoked. If a revocation write
-	// fails it returns unavailable, and Logout is safe to retry.
+	// ignored, and the access token is still revoked. If the Valkey revocation
+	// write fails it returns unavailable, and Logout is safe to retry. A SQLite
+	// failure is internal.
 	Logout(ctx context.Context, p authn.Principal, refreshToken string) error
 	// Me returns the signed-in user.
 	Me(ctx context.Context, userID string) (User, error)
