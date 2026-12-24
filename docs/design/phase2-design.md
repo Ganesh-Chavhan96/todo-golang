@@ -1,6 +1,6 @@
 # Phase 2 design
 
-Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
+Approved: 2026-12-23. Amended: 2026-12-23 (pre-S2 triage), 2026-12-23 (S2 batch), 2026-12-24 (S2-5). Requirements: [requirements-v1.md](../requirements/requirements-v1.md).
 
 ## Contents
 
@@ -72,7 +72,7 @@ Valkey holds 3 things:
 | `MessageGroupId` | `project_id` |
 | `MessageDeduplicationId` | `event_id` |
 | Dead-letter queue | `todo-events-dlq.fifo`, with `maxReceiveCount` 5 |
-| Client | AWS SDK for Go v2. The endpoint is set only through the `AWS_ENDPOINT_URL_SQS` environment variable or `BaseEndpoint` |
+| Client | AWS SDK for Go v2, wrapped by `internal/platform/sqsx`. The endpoint is required. It comes from `AWS_ENDPOINT_URL_SQS` and is set explicitly as `BaseEndpoint`, which overrides the other SDK endpoint sources |
 
 ### Edge and observability
 
@@ -302,7 +302,7 @@ Delivery:
 - **Transactional outbox**: the change and its outbox row go in one transaction
 - **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
-- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. `traceparent` is stored in the outbox row
+- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
 - **Retention and replay**: outbox rows are kept for 7 days. `task events:replay` re-publishes them, and consumer deduplication makes duplicates safe
 - **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
 
@@ -333,7 +333,12 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 
 - No LocalStack, no account and no auth token
 - Queues are defined in the ElasticMQ config
-- Whether to persist messages is decided in S2-5. The SQS SDK smoke test there covers FIFO, the queue URL format and the JSON protocol
+- Message persistence is off:
+  - The outbox keeps rows for 7 days, and `task events:replay` (S6-1) re-publishes them
+  - H2 persistence in ElasticMQ 1.7.1 has known data loss and dead-letter queue issues
+  - Persisted queues would hide edits to the queue config
+- `node-address.host` is `*`, so queue URLs take the host and port of the request and work both from the host machine and from containers ([#71](https://github.com/Ganesh-Chavhan96/todo-golang/issues/71))
+- The integration tests of `sqsx` cover FIFO, deduplication, the dead-letter queue, trace propagation, the queue URL format and the JSON protocol of the SDK
 - Docker Compose and CI load the queues from `deploy/compose/elasticmq.conf`
 - Docker Compose has the infrastructure only. S3 and S4 add the `auth` and `todo` services with their Dockerfiles, and S7 adds the frontend. See the [Compose README](../../deploy/compose/README.md)
 
@@ -387,3 +392,5 @@ Go tests are split by build tag:
 | `e2e` | godog black-box tests, run only from S8 |
 
 Each stage has an acceptance check from the approved plan, for example: lint passes, migrations apply, Gherkin passes, cursor tests show no duplicate or skipped records, and the load test runs at least 1,000,000 requests.
+
+S2-5 decisions: generated proto code is committed under `internal/gen`, and CI checks it for drift. The go-kit and grpc 1.86 spike stays in `test/spike/gokitgrpc` as a regression test. go-kit has been dormant since 2023, and that risk is accepted. Versions: grpc v1.86.0, go-kit v0.13.0, otelgrpc v0.73.0, aws-sdk-go-v2 v1.51.2, config v1.34.3 and sqs v1.55.3.
