@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -125,9 +126,16 @@ func TestPerUser(t *testing.T) {
 	}
 }
 
-// brokenValkey returns a client of a server that accepts the connection and
-// answers every script with an error.
+// brokenValkey returns a client of a server that answers every script with an
+// error.
 func brokenValkey(t *testing.T) valkey.Client {
+	t.Helper()
+	return fakeValkey(t, func() string { return "-ERR broken\r\n" })
+}
+
+// fakeValkey returns a client of a server that answers every script with what
+// script returns, or not at all if that is "".
+func fakeValkey(t *testing.T, script func() string, opts ...func(*valkey.ClientOption)) valkey.Client {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -140,12 +148,16 @@ func brokenValkey(t *testing.T) valkey.Client {
 			if err != nil {
 				return
 			}
-			go answer(conn)
+			go answer(conn, script)
 		}
 	}()
-	c, err := valkey.NewClient(valkey.ClientOption{
+	option := valkey.ClientOption{
 		InitAddress: []string{listener.Addr().String()}, ForceSingleClient: true, DisableCache: true,
-	})
+	}
+	for _, opt := range opts {
+		opt(&option)
+	}
+	c, err := valkey.NewClient(option)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +167,7 @@ func brokenValkey(t *testing.T) valkey.Client {
 
 // answer reads RESP commands, which are arrays of bulk strings, and replies to
 // each.
-func answer(conn net.Conn) {
+func answer(conn net.Conn, script func() string) {
 	defer func() { _ = conn.Close() }()
 	in := bufio.NewReader(conn)
 	line := func() string {
@@ -184,7 +196,7 @@ func answer(conn net.Conn) {
 		case "HELLO": // makes the client speak RESP2
 			reply = "-ERR unknown command 'HELLO'\r\n"
 		case "EVAL", "EVALSHA":
-			reply = "-ERR broken\r\n"
+			reply = script()
 		}
 		if _, err := io.WriteString(conn, reply); err != nil {
 			return
@@ -225,6 +237,59 @@ func TestFailOpen(t *testing.T) {
 	for _, want := range []string{`"level":"WARN"`, `"bucket":"rl:api:user:u1"`, `"limiter":"api"`, `"error":`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("logs do not contain %s: %s", want, logs.String())
+		}
+	}
+}
+
+func TestCanceledRequestIsNotAFailure(t *testing.T) {
+	var hooked []error
+	var onScript func()
+	c := fakeValkey(t, func() string {
+		onScript()
+		return "" // stalls
+	}, func(o *valkey.ClientOption) {
+		// A call on its own doesn't watch for cancellation while it waits for
+		// the reply. A pipelined one, as under concurrent requests, does.
+		o.AlwaysPipelining = true
+	})
+	hook := ratelimit.OnFailOpen(func(_ context.Context, _ string, err error) { hooked = append(hooked, err) })
+	rule := ratelimit.Rule{Rate: 1, Per: time.Second}
+	open := ratelimit.Result{Allowed: true}
+	// No time limit of the limiter's own can end the canceled calls.
+	l := ratelimit.New(c, hook, ratelimit.WithTimeout(time.Minute))
+
+	// Canceled while Valkey has the script.
+	ctx, cancel := context.WithCancel(t.Context())
+	onScript = cancel
+	if got := l.Allow(ctx, "k", rule); got != open || len(hooked) != 0 {
+		t.Errorf("canceled mid-call: %+v, hook got %v", got, hooked)
+	}
+	// Canceled before the call, as the second bucket of a login would be.
+	if got := l.Allow(ctx, "k2", rule); got != open || len(hooked) != 0 {
+		t.Errorf("already canceled: %+v, hook got %v", got, hooked)
+	}
+
+	// The request still reaches the handler, which sees the cancellation.
+	var seen error
+	h, request := authenticated(t, ratelimit.PerUser(l, 1, 1, httpx.WriteError)(
+		http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.Context().Err() })))
+	rec := serve(h, request("u1").WithContext(ctx))
+	if !errors.Is(seen, context.Canceled) || rec.Header().Get("RateLimit-Limit") != "" || len(hooked) != 0 {
+		t.Errorf("middleware: handler saw %v, headers %v, hook got %v", seen, rec.Header(), hooked)
+	}
+
+	// A deadline is a failure, of the caller or of the limiter.
+	onScript = func() {}
+	expired, stop := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer stop()
+	short := ratelimit.New(c, hook, ratelimit.WithTimeout(10*time.Millisecond))
+	for name, call := range map[string]func() ratelimit.Result{
+		"caller's deadline":  func() ratelimit.Result { return l.Allow(expired, "k", rule) },
+		"limiter's deadline": func() ratelimit.Result { return short.Allow(t.Context(), "k", rule) },
+	} {
+		hooked = nil
+		if got := call(); got != open || len(hooked) != 1 || !errors.Is(hooked[0], context.DeadlineExceeded) {
+			t.Errorf("%s: %+v, hook got %v", name, got, hooked)
 		}
 	}
 }

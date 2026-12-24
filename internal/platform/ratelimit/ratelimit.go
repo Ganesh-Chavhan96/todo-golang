@@ -75,7 +75,7 @@ func (r Rule) validate() error {
 }
 
 // Result is the state of a bucket after a request. When Evaluated is false the
-// limiter failed open: Allowed is true and the other fields are zero.
+// request couldn't be evaluated: Allowed is true and the other fields are zero.
 type Result struct {
 	Evaluated  bool
 	Allowed    bool
@@ -90,7 +90,7 @@ type Option func(*Limiter)
 
 // OnFailOpen sets the function called when a request is allowed because it
 // couldn't be evaluated, for the warning log and the metric. It runs on the
-// caller's goroutine. A canceled or expired context also counts.
+// caller's goroutine. An expired context counts, a canceled one doesn't.
 func OnFailOpen(hook func(ctx context.Context, key string, err error)) Option {
 	return func(l *Limiter) { l.onFailOpen = hook }
 }
@@ -127,6 +127,9 @@ func New(client valkey.Client, opts ...Option) *Limiter {
 // request can't be evaluated, because of Valkey or an invalid rule, it is
 // allowed and the OnFailOpen function gets the cause.
 //
+// A call cut short because ctx was canceled, as when the client goes away, is
+// not a failure: the result is the same, but OnFailOpen isn't called.
+//
 // Each call has its own time limit, DefaultTimeout unless WithTimeout changed
 // it, so that a stalled Valkey doesn't use up the deadline of ctx. A shorter
 // deadline of ctx still applies. The limit is per bucket: a request checked
@@ -134,7 +137,9 @@ func New(client valkey.Client, opts ...Option) *Limiter {
 func (l *Limiter) Allow(ctx context.Context, key string, r Rule) Result {
 	res, err := l.take(ctx, key, r)
 	if err != nil {
-		l.onFailOpen(ctx, key, err)
+		if !errors.Is(err, context.Canceled) || ctx.Err() == nil {
+			l.onFailOpen(ctx, key, err)
+		}
 		return Result{Allowed: true}
 	}
 	return res
