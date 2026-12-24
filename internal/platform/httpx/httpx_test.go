@@ -156,7 +156,7 @@ func TestAccessLogAndMetrics(t *testing.T) {
 		t.Fatalf("not one JSON record: %v: %s", err, logs.String())
 	}
 	for name, want := range map[string]any{
-		"method": "GET", "route": "GET /projects/{id}", "code": 201.0, "client_ip": "203.0.113.9",
+		"method": "GET", "route": "GET /projects/{id}", "code": 201.0, "client_ip": "203.0.113.0",
 		"request_id": "req-1", "bytes": float64(rec.Body.Len()),
 	} {
 		if got[name] != want {

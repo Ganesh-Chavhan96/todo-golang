@@ -197,7 +197,7 @@ func AccessLog(base *slog.Logger, metrics *Metrics, trusted []netip.Prefix) Midd
 					"code", status,
 					"duration_ms", float64(elapsed.Microseconds())/1000,
 					"bytes", rec.bytes,
-					"client_ip", ip)
+					"client_ip", log.MaskIP(ip))
 			}(r.Context())
 			next.ServeHTTP(rec, r)
 			returned = true
