@@ -1,8 +1,10 @@
 package valkeyx
 
 import (
+	"context"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestNewUnreachable(t *testing.T) {
@@ -16,7 +18,20 @@ func TestNewUnreachable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, a := range []string{addr, ""} {
+	c, err := New(t.Context(), addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := c.Ping(ctx); err == nil {
+		t.Error("ping of an unreachable server succeeded")
+	}
+}
+
+func TestNewBadAddress(t *testing.T) {
+	for _, a := range []string{"", "localhost"} {
 		if c, err := New(t.Context(), a); err == nil {
 			c.Close()
 			t.Errorf("New(%q) succeeded", a)
