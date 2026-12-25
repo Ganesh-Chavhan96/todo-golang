@@ -252,7 +252,15 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      - run: npm run lint
+      - run: npm test -- --run
       - run: npm run build
+      # src/api/gen is committed, so it must be what the specs and the
+      # generator version in package-lock.json produce.
+      - name: Check that the generated API types are up to date
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/gen
 
   docker:
     needs: detect
