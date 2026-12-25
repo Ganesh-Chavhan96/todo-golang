@@ -8,10 +8,6 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/model"
 )
 
-// positionGap is the space between the positions of neighbors, which leaves
-// room to move an item between them.
-const positionGap = 1024
-
 // todoColumns are the columns that scanTodo reads, of the todos table with the
 // alias t. The last two are the subtask progress.
 const todoColumns = `t.id, t.project_id, t.title, t.description, t.status, t.priority, t.due_date,
@@ -82,13 +78,5 @@ func scanTodoAnd(row scanner, extra ...any) (model.Todo, error) {
 // endOfColumnPosition returns the position after the last todo of the status
 // column, ignoring the trash.
 func endOfColumnPosition(ctx context.Context, tx *sql.Tx, projectID string, status model.TodoStatus) (int64, error) {
-	var position int64
-	err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(position), 0) + ? FROM todos
-		 WHERE project_id = ? AND status = ? AND deleted_at IS NULL`,
-		positionGap, projectID, string(status)).Scan(&position)
-	if err != nil {
-		return 0, fmt.Errorf("end of the %s column: %w", status, err)
-	}
-	return position, nil
+	return endPosition(ctx, tx, todoColumnScope(projectID, status), "")
 }
