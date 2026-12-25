@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../../api/errors.ts';
 import { mergePage } from '../../api/pages.ts';
 import { createTodo, listTodos, moveTodo } from '../../api/todos.ts';
@@ -33,17 +33,23 @@ export function useBoard(projectId: string) {
     }));
   }, []);
 
+  // Only the latest load of a column may change it.
+  const latest = useRef<Record<TodoStatus, number>>({ pending: 0, in_progress: 0, done: 0 });
+
   const loadColumn = useCallback(
     async (status: TodoStatus, cursor?: string) => {
+      const id = ++latest.current[status];
       patch(status, () => ({ loading: true, error: null }));
       try {
         const page = await listTodos(projectId, status, cursor);
+        if (id !== latest.current[status]) return;
         patch(status, (column) => ({
           items: cursor === undefined ? page.items : mergePage(column.items, page.items),
           cursor: page.next_cursor,
           loading: false,
         }));
       } catch (error) {
+        if (id !== latest.current[status]) return;
         patch(status, () => ({ loading: false, error }));
       }
     },

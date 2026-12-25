@@ -1,5 +1,6 @@
 import type * as DndKit from '@dnd-kit/core';
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
@@ -155,5 +156,41 @@ describe('board move', () => {
     expect(screen.getByText(`Couldn't move "Learn Go": Move broke.`)).toBeInTheDocument();
     expect(titles()).toEqual(['Learn Go', 'Learn SQL']);
     expect(column('Done').queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('ignores a slow "Load more" that answers after a reload', async () => {
+    const more = deferred();
+    let moved = false;
+    mockFetch((call) => {
+      if (call.method === 'POST') {
+        moved = true;
+        return apiError(500, 'internal', 'Move broke.');
+      }
+      if (call.path.includes('cursor=')) return more.promise;
+      if (!call.path.includes('status=pending')) return json({ items: [], next_cursor: null });
+      // The reload after the failed move has no further page.
+      return json({ items: [todo], next_cursor: moved ? null : 'c2' });
+    });
+    render(
+      <MemoryRouter>
+        <Board projectId="p1" />
+      </MemoryRouter>,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+
+    dropOnDone();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Move broke.');
+    expect(await column('Pending').findByRole('link', { name: 'Learn Go' })).toBeInTheDocument();
+
+    await act(async () => {
+      more.resolve(
+        json({ items: [{ ...todo, id: 't2', title: 'Stale todo' }], next_cursor: 'c3' }),
+      );
+      await more.promise;
+    });
+
+    expect(screen.queryByRole('link', { name: 'Stale todo' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
   });
 });
