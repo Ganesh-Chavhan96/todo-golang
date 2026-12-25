@@ -49,7 +49,7 @@ http:
       loadBalancer:
         servers:
           - url: http://todo:8082
-    # The frontend doesn't exist yet. S7 provides it as "web" on port 5173.
+    # The React app, served by nginx in the web service (web/nginx.conf).
     web:
       loadBalancer:
         servers:

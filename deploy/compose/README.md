@@ -1,6 +1,6 @@
 # Docker Compose
 
-Local infrastructure for development and integration tests, and the auth and todo services. Run the commands from the repository root. Run `task secrets` once before the first `task up`.
+Local infrastructure for development and integration tests, and the auth, todo and web services. Run the commands from the repository root. Run `task secrets` once before the first `task up`.
 
 | Command | What it does |
 |---|---|
@@ -63,4 +63,8 @@ The key files are 0644 so that the containers can read them. Keys that were crea
 
 ### Web
 
-The frontend (`web`) isn't in the stack yet. Until it joins it, Traefik answers its routes with an error. The name and port that Traefik expects are `web:5173`.
+`web` is the React app, built from `web/Dockerfile` with `web/` as the build context. nginx serves the built files on port 5173, which isn't published. Traefik sends every path that isn't an API or docs path to it, so the app is at <http://127.0.0.1:8080/>.
+
+- The health check requests `/healthz` of nginx, which Traefik doesn't route there
+- The configuration of nginx is `web/nginx.conf`. It sets the Content-Security-Policy and returns `index.html` for the routes of the app
+- [web/README.md](../../web/README.md) describes development and testing

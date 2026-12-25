@@ -1,5 +1,4 @@
-# Local infrastructure and the auth and todo services. The web service is added
-# in a later stage; see README.md.
+# Local infrastructure and the auth, todo and web services. See README.md.
 name: todo-golang
 
 services:
