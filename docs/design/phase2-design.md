@@ -293,6 +293,7 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 | `INTERNAL_GRPC_TOKEN_PREVIOUS` | Both | None | The token being rotated out |
 | `SQS_QUEUE_URL` | todo | None (required) | URL of the events queue |
 | `AWS_ENDPOINT_URL_SQS` | todo | None | SQS endpoint |
+| `TRASH_PURGE_INTERVAL` | todo | `1h` | Time between two purges of trash older than 30 days |
 | `RL_LOGIN_ACCT_PER_MIN` | auth | 5 | Login attempts per minute per account |
 | `RL_LOGIN_IP_PER_MIN` | auth | 20 | Login attempts per minute per IP address |
 | `RL_API_USER_RPS` | Both | 20 | API requests per second per user |
