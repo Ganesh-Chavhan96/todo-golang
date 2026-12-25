@@ -260,7 +260,13 @@ jobs:
       - name: Check that the generated API types are up to date
         run: |
           npm run gen:api
-          git diff --exit-code src/api/gen
+          changes=$(git status --porcelain --untracked-files=all -- src/api/gen)
+          if [ -n "$changes" ]; then
+            echo "::error::src/api/gen is out of date. Run 'npm run gen:api' in web and commit the result."
+            echo "$changes"
+            git diff -- src/api/gen
+            exit 1
+          fi
 
   docker:
     needs: detect
