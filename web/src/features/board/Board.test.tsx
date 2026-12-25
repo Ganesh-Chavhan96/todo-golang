@@ -1,0 +1,124 @@
+import type * as DndKit from '@dnd-kit/core';
+import { act, render, screen, within } from '@testing-library/react';
+import { createElement } from 'react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it, vi } from 'vitest';
+import type { Todo } from '../../api/types.ts';
+import { apiError, json, mockFetch } from '../../test/http.ts';
+import { Board } from './Board.tsx';
+
+// jsdom has no layout, so a drag can't be simulated. The real DndContext is
+// rendered, and the test calls its drop handler.
+const dnd = vi.hoisted(() => ({
+  onDragEnd: undefined as ((event: DndKit.DragEndEvent) => void) | undefined,
+}));
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof DndKit>();
+  return {
+    ...actual,
+    DndContext: (props: DndKit.DndContextProps) => {
+      dnd.onDragEnd = (event) => props.onDragEnd?.(event);
+      return createElement(actual.DndContext, props);
+    },
+  };
+});
+
+const todo: Todo = {
+  id: 't1',
+  project_id: 'p1',
+  title: 'Learn Go',
+  description: '',
+  status: 'pending',
+  priority: 'medium',
+  due_date: null,
+  assignee_id: null,
+  creator_id: 'u1',
+  position: 1024,
+  version: 3,
+  subtask_progress: { done: 0, total: 0 },
+  created_at: '2026-12-23T12:00:00Z',
+  updated_at: '2026-12-23T12:00:00Z',
+};
+
+/** A board with one pending todo. moveResult answers the move request. */
+async function open(moveResult: Promise<Response>) {
+  const calls = mockFetch((call) => {
+    if (call.method === 'POST') return moveResult;
+    const items = call.path.includes('status=pending') ? [todo] : [];
+    return json({ items, next_cursor: null });
+  });
+  render(
+    <MemoryRouter>
+      <Board projectId="p1" />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('link', { name: 'Learn Go' });
+  return calls;
+}
+
+const column = (name: string) => within(screen.getByRole('region', { name }));
+
+function dropOnDone() {
+  act(() => {
+    dnd.onDragEnd?.({
+      active: { id: 't1', rect: { current: { translated: null } } },
+      over: { id: 'column:done', rect: { top: 0, height: 0 } },
+    } as unknown as DndKit.DragEndEvent);
+  });
+}
+
+function deferred() {
+  let resolve: (response: Response) => void = () => undefined;
+  const promise = new Promise<Response>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+describe('board move', () => {
+  it('shows the new column at once and keeps it when the server agrees', async () => {
+    const move = deferred();
+    const calls = await open(move.promise);
+
+    dropOnDone();
+
+    // The server hasn't answered yet.
+    expect(column('Done').getByRole('link', { name: 'Learn Go' })).toBeInTheDocument();
+    expect(column('Pending').queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move Learn Go' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
+
+    await act(async () => {
+      move.resolve(json({ ...todo, status: 'done', title: 'Learn Go (saved)', version: 4 }));
+      await move.promise;
+    });
+
+    expect(
+      await column('Done').findByRole('link', { name: 'Learn Go (saved)' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(calls.filter((call) => call.method === 'POST')).toEqual([
+      expect.objectContaining({ path: '/api/v1/todos/t1/move', body: { status: 'done' } }),
+    ]);
+  });
+
+  it.each([
+    [409, 'conflict', 'The resource was changed.'],
+    [404, 'not_found', 'The todo was not found.'],
+    [500, 'internal', 'Something broke.'],
+  ] as const)('rolls back and shows the error after %i', async (status, code, message) => {
+    const move = deferred();
+    await open(move.promise);
+
+    dropOnDone();
+    expect(column('Done').getByRole('link', { name: 'Learn Go' })).toBeInTheDocument();
+
+    move.resolve(apiError(status, code, message));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `Couldn't move "Learn Go": ${message}`,
+    );
+    expect(await column('Pending').findByRole('link', { name: 'Learn Go' })).toBeInTheDocument();
+    expect(column('Done').queryByRole('link')).not.toBeInTheDocument();
+  });
+});
