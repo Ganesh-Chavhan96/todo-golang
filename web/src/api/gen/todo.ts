@@ -1040,7 +1040,7 @@ export interface components {
          * @example TodoCreated
          * @enum {string}
          */
-        EventType: "ProjectCreated" | "ProjectUpdated" | "ProjectTrashed" | "ProjectRestored" | "MemberInvited" | "InviteAccepted" | "InviteDeclined" | "InviteCancelled" | "MemberRemoved" | "MemberLeft" | "TodoCreated" | "TodoUpdated" | "TodoMoved" | "TodoAssigned" | "TodoTrashed" | "TodoRestored" | "SubtaskAdded" | "SubtaskToggled" | "SubtaskDeleted";
+        EventType: "ProjectCreated" | "ProjectUpdated" | "ProjectTrashed" | "ProjectRestored" | "MemberInvited" | "InviteAccepted" | "InviteDeclined" | "InviteCancelled" | "MemberRemoved" | "MemberLeft" | "TodoCreated" | "TodoUpdated" | "TodoMoved" | "TodoAssigned" | "TodoTrashed" | "TodoRestored" | "TodoPurged" | "SubtaskAdded" | "SubtaskUpdated" | "SubtaskToggled" | "SubtaskMoved" | "SubtaskDeleted";
         ActivityEvent: {
             event_id: components["schemas"]["ID"];
             type: components["schemas"]["EventType"];
