@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/authn"
@@ -28,6 +29,7 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/authclient"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/endpoint"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/model"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/purge"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/service"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/store"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/store/migrations"
@@ -116,6 +118,12 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 	if err != nil {
 		return err
 	}
+	stopPurger, err := startPurger(ctx, cfg, logger, db)
+	if err != nil {
+		return err
+	}
+	defer stopPurger() // before db.Close
+
 	server := httpx.NewServer(cfg.HTTPAddr, handler)
 	server.ErrorLog = ops.ServerErrorLog(logger)
 
@@ -123,6 +131,22 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 	err = httpx.Run(ctx, server, cfg.ShutdownTimeout)
 	logger.Info("stopped")
 	return err
+}
+
+// startPurger purges expired trash in the background. The returned function
+// stops it and waits until it has stopped.
+func startPurger(ctx context.Context, cfg config.Todo, logger *slog.Logger, db *sqlitex.DB) (func(), error) {
+	purger, err := purge.New(purge.Config{Store: store.New(db), Interval: cfg.TrashPurgeInterval, Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { purger.Run(ctx) })
+	return func() {
+		cancel()
+		wg.Wait()
+	}, nil
 }
 
 // build wires the service into its REST handler.

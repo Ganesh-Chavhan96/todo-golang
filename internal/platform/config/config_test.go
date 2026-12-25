@@ -85,6 +85,8 @@ func TestLoadTodoDefaults(t *testing.T) {
 		JWTPublicKeyFile: "pub.pem",
 		AuthGRPCAddr:     "auth:9091",
 		SQSQueueURL:      "http://q/todo-events.fifo",
+
+		TrashPurgeInterval: time.Hour,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -113,6 +115,7 @@ func TestLoadOverrides(t *testing.T) {
 		"AUTH_GRPC_ADDR":               "a:3",
 		"SQS_QUEUE_URL":                "http://q/todo-events.fifo",
 		"AWS_ENDPOINT_URL_SQS":         "http://q",
+		"TRASH_PURGE_INTERVAL":         "10m",
 		"CURSOR_HMAC_KEYS":             "v2:" + testKeyB + ", v1:" + base64.RawURLEncoding.EncodeToString(testKey),
 	})
 	common := Common{
@@ -145,6 +148,8 @@ func TestLoadOverrides(t *testing.T) {
 		AuthGRPCAddr:     "a:3",
 		SQSQueueURL:      "http://q/todo-events.fifo",
 		SQSEndpointURL:   "http://q",
+
+		TrashPurgeInterval: 10 * time.Minute,
 	}
 	if !reflect.DeepEqual(todo, wantTodo) {
 		t.Errorf("got %+v, want %+v", todo, wantTodo)
@@ -162,6 +167,7 @@ func TestLoadInvalid(t *testing.T) {
 		{"duration syntax", "SHUTDOWN_TIMEOUT", "15"},
 		{"duration zero", "SHUTDOWN_TIMEOUT", "0s"},
 		{"duration negative", "SHUTDOWN_TIMEOUT", "-1s"},
+		{"purge interval zero", "TRASH_PURGE_INTERVAL", "0s"},
 		{"int syntax", "RL_API_USER_RPS", "fast"},
 		{"int zero", "RL_API_USER_BURST", "0"},
 		{"token missing", "INTERNAL_GRPC_TOKEN", ""},

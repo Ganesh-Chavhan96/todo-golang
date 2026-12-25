@@ -59,6 +59,8 @@ type Todo struct {
 	AuthGRPCAddr     string
 	SQSQueueURL      string
 	SQSEndpointURL   string
+
+	TrashPurgeInterval time.Duration // between two purges of expired trash
 }
 
 // CursorKey is one version of the cursor HMAC key.
@@ -101,6 +103,8 @@ func LoadTodo(lookup LookupFunc) (Todo, error) {
 		AuthGRPCAddr:     l.str("AUTH_GRPC_ADDR", "auth:9091"),
 		SQSQueueURL:      l.required("SQS_QUEUE_URL"),
 		SQSEndpointURL:   l.str("AWS_ENDPOINT_URL_SQS", ""),
+
+		TrashPurgeInterval: l.positiveDuration("TRASH_PURGE_INTERVAL", time.Hour),
 	}
 	if err := errors.Join(l.errs...); err != nil {
 		return Todo{}, err
