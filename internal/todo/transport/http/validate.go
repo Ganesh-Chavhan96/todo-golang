@@ -63,6 +63,31 @@ func (v *validation) projectName(field, value string) {
 	v.length(field, value, 1, 100)
 }
 
+// title checks the trimmed title of a todo or subtask, so an empty one was
+// blank or omitted.
+func (v *validation) title(field, value string) {
+	if value == "" {
+		v.add(field, "must not be blank")
+		return
+	}
+	v.length(field, value, 1, 200)
+}
+
+// moveRefs checks the before_id and after_id of a todo or subtask move, where
+// nil means omitted. At most one may be sent. That it names another item of the
+// target list is for the store to check.
+func (v *validation) moveRefs(beforeID, afterID *string) {
+	if beforeID != nil {
+		v.id(model.FieldBeforeID, *beforeID)
+	}
+	if afterID != nil {
+		v.id(model.FieldAfterID, *afterID)
+	}
+	if beforeID != nil && afterID != nil {
+		v.add(model.FieldAfterID, "can't be sent with before_id")
+	}
+}
+
 func (v *validation) description(field, value string) {
 	v.length(field, value, 0, 2000)
 }
