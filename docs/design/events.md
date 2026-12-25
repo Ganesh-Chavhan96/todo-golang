@@ -60,10 +60,30 @@ When one change emits several events, their order by `seq` is:
 - Project trash: each `InviteCancelled`, then `ProjectTrashed`
 - Removing or leaving: each `TodoAssigned`, then `MemberRemoved` or `MemberLeft`
 
-## Later event types
+## S5 event types
 
-| Type | Data fields |
-|---|---|
-| `ProjectRestored` | Defined in S5/S6 |
-| `TodoCreated`, `TodoUpdated`, `TodoMoved`, `TodoTrashed`, `TodoRestored` | Defined in S5/S6 |
-| `SubtaskAdded`, `SubtaskToggled`, `SubtaskDeleted` | Defined in S5/S6 |
+| Type | Data fields | Emitted |
+|---|---|---|
+| `TodoCreated` | `todo_id`, `title`, `status`, `priority`, `due_date` (nullable) | When a todo is created |
+| `TodoUpdated` | `todo_id`, `title`, `priority`, `due_date` (nullable), all after the change | On every successful todo edit, even if no value differs |
+| `TodoMoved` | `todo_id`, `title`, `status`, `previous_status` | When a todo is moved or reordered. The statuses are equal for a reorder |
+| `TodoAssigned` | As in the S4 table | Also when a todo is created with an assignee, and when an edit changes the assignee, including to nobody |
+| `TodoTrashed` | `todo_id`, `title` | When one todo is moved to the trash |
+| `TodoRestored` | `todo_id`, `title`, `status` | When one todo is restored from the trash |
+| `TodoPurged` | `todo_id`, `title`, `reason` (`manual` or `retention`) | When a trashed todo is permanently deleted, by the owner (`manual`) or by the automatic purge 30 days after it was trashed (`retention`). Its activity rows stay |
+| `SubtaskAdded` | `todo_id`, `subtask_id`, `title` | When a subtask is added |
+| `SubtaskUpdated` | `todo_id`, `subtask_id`, `title` (the new one) | When an edit sends `title`, even if the value doesn't change |
+| `SubtaskToggled` | `todo_id`, `subtask_id`, `title`, `done` | When an edit sends `done`, even if the value doesn't change |
+| `SubtaskMoved` | `todo_id`, `subtask_id`, `title` | When a subtask is reordered |
+| `SubtaskDeleted` | `todo_id`, `subtask_id`, `title` | When a subtask is deleted |
+| `ProjectRestored` | `name` | When a project is restored from the trash. Its todos get no events of their own |
+
+Permanently deleting a project emits no event, because its activity rows are deleted with it.
+
+When one change emits several events, their order by `seq` is:
+
+- Creating a todo: `TodoCreated`, then `TodoAssigned`
+- Editing a todo: `TodoUpdated`, then `TodoAssigned`
+- Editing a subtask: `SubtaskUpdated`, then `SubtaskToggled`, if the edit sends both
+
+The `actor_id` of `TodoPurged` is the caller for a manual purge. The automatic purge has no caller, so its `actor_id` is the todo's `deleted_by`, the user who trashed it, and `reason` tells the two apart.

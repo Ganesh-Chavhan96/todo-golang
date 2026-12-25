@@ -1,6 +1,7 @@
 package httptransport
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -62,6 +63,31 @@ func (v *validation) projectName(field, value string) {
 	v.length(field, value, 1, 100)
 }
 
+// title checks the trimmed title of a todo or subtask, so an empty one was
+// blank or omitted.
+func (v *validation) title(field, value string) {
+	if value == "" {
+		v.add(field, "must not be blank")
+		return
+	}
+	v.length(field, value, 1, 200)
+}
+
+// moveRefs checks the before_id and after_id of a todo or subtask move, where
+// nil means omitted. At most one may be sent. That it names another item of the
+// target list is for the store to check.
+func (v *validation) moveRefs(beforeID, afterID *string) {
+	if beforeID != nil {
+		v.id(model.FieldBeforeID, *beforeID)
+	}
+	if afterID != nil {
+		v.id(model.FieldAfterID, *afterID)
+	}
+	if beforeID != nil && afterID != nil {
+		v.add(model.FieldAfterID, "can't be sent with before_id")
+	}
+}
+
 func (v *validation) description(field, value string) {
 	v.length(field, value, 0, 2000)
 }
@@ -73,6 +99,23 @@ func (v *validation) identifier(field, value string) {
 		return
 	}
 	v.length(field, value, 3, 254)
+}
+
+// nullableString reads a field that decodeBody accepts as null. raw is nil if
+// the field was omitted. The result is unset if the value is of another type.
+func (v *validation) nullableString(field string, raw json.RawMessage) model.Nullable[string] {
+	if raw == nil {
+		return model.Nullable[string]{}
+	}
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		v.add(field, "must be a string or null")
+		return model.Nullable[string]{}
+	}
+	if value == nil {
+		return model.Nullable[string]{Set: true, Null: true}
+	}
+	return model.Nullable[string]{Set: true, Value: *value}
 }
 
 // page reads the cursor and limit parameters. A limit is never clamped.

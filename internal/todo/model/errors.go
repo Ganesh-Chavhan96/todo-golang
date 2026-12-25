@@ -26,6 +26,8 @@ const (
 	ReasonExpired              ConflictReason = "expired"                 // effective status is expired
 	ReasonOwnerCannotLeave     ConflictReason = "owner_cannot_leave"      // the owner tried to leave
 	ReasonOwnerCannotBeRemoved ConflictReason = "owner_cannot_be_removed" // the target of a removal is the owner
+	ReasonStaleVersion         ConflictReason = "stale_version"           // the todo changed since it was read
+	ReasonProjectTrashed       ConflictReason = "project_trashed"         // the todo's project is in the trash
 )
 
 // ConflictError reports a state that doesn't allow a write. It is returned as a
@@ -36,3 +38,21 @@ type ConflictError struct {
 
 // Error implements error.
 func (e ConflictError) Error() string { return "conflict: " + string(e.Reason) }
+
+// The request fields of a ReferenceError.
+const (
+	FieldAssigneeID = "assignee_id"
+	FieldBeforeID   = "before_id"
+	FieldAfterID    = "after_id"
+)
+
+// ReferenceError reports a request field that names a user, todo or subtask
+// which can't be used: an assignee who isn't a member, or a move target that
+// isn't in the target list. It is returned as a value, so match it with
+// errors.AsType[ReferenceError]. The Service maps it to validation_failed.
+type ReferenceError struct {
+	Field string
+}
+
+// Error implements error.
+func (e ReferenceError) Error() string { return "invalid reference: " + e.Field }
