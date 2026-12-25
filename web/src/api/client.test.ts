@@ -58,7 +58,7 @@ describe('refresh', () => {
     expect(calls.map((call) => call.path)).toEqual(['/a', REFRESH, '/a']);
   });
 
-  it('ends the session when the refresh fails', async () => {
+  it('ends the session when the refresh token is revoked', async () => {
     startSession(tokens(1));
     const ended = vi.fn();
     const stop = onSessionEnd(ended);
@@ -69,6 +69,54 @@ describe('refresh', () => {
     expect(ended).toHaveBeenCalledTimes(1);
     expect(getAccessToken()).toBeNull();
     expect(getRefreshToken()).toBeNull();
+    stop();
+  });
+
+  it.each([400, 401])('ends the session when the refresh is rejected with %i', async (status) => {
+    startSession(tokens(1));
+    const ended = vi.fn();
+    const stop = onSessionEnd(ended);
+    mockFetch((call) =>
+      call.path === REFRESH
+        ? apiError(status, 'unauthenticated', 'Invalid refresh token.')
+        : unauthenticated(),
+    );
+
+    await expect(request('/a')).rejects.toMatchObject({ status: 401 });
+
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(getRefreshToken()).toBeNull();
+    stop();
+  });
+
+  it.each([
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['500', () => apiError(500, 'internal', 'Internal error.')],
+    ['503', () => apiError(503, 'unavailable', 'Unavailable.')],
+    ['a gateway error page', () => new Response('<html>', { status: 502 })],
+  ])('keeps the session when the refresh fails with %s', async (_name, failure) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    startSession(tokens(1));
+    const ended = vi.fn();
+    const stop = onSessionEnd(ended);
+    let down = true;
+    const calls = mockFetch((call) => (call.path === REFRESH && down ? failure() : expired(call)));
+
+    const results = await Promise.allSettled([request('/a'), request('/b')]);
+
+    for (const result of results) {
+      expect(result).toMatchObject({
+        status: 'rejected',
+        reason: { message: 'Signing you in is temporarily unavailable. Try again.' },
+      });
+    }
+    expect(calls.filter((call) => call.path === REFRESH)).toHaveLength(1);
+    expect(ended).not.toHaveBeenCalled();
+    expect(getRefreshToken()).toBe('refresh-1');
+
+    down = false;
+    await expect(request('/a')).resolves.toEqual({ ok: true });
+    expect(getRefreshToken()).toBe('refresh-2');
     stop();
   });
 

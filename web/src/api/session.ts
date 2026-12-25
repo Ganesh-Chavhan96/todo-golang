@@ -38,10 +38,14 @@ export function onSessionEnd(listener: () => void): () => void {
   return () => endListeners.delete(listener);
 }
 
+export const REFRESH_UNAVAILABLE = 'Signing you in is temporarily unavailable. Try again.';
+
 /**
  * Rotates the tokens. Only one request is in flight at a time, because using a
- * refresh token twice revokes its whole family. Resolves to false, and ends the
- * session, if the tokens can't be rotated.
+ * refresh token twice revokes its whole family. Resolves to false if there is
+ * no session, or the server rejects the refresh token, which ends the session.
+ * Rejects with an ApiError after any other failure, and keeps the refresh token,
+ * so that the next call tries again.
  */
 export function refreshSession(): Promise<boolean> {
   inflight ??= rotate().finally(() => {
@@ -64,14 +68,26 @@ async function rotate(): Promise<boolean> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
+    // 400 and 401 are the only answers that condemn the token itself.
+    if (response.status === 400 || response.status === 401) {
+      if (epoch === startedIn) endSession();
+      return false;
+    }
     if (!response.ok) throw await toApiError(response);
     const tokens = (await response.json()) as TokenResponse;
     if (epoch !== startedIn) return false;
     store(tokens);
     return true;
   } catch (error) {
-    if (!(error instanceof ApiError)) console.warn('Token refresh failed', error);
-    if (epoch === startedIn) endSession();
-    return false;
+    if (epoch !== startedIn) return false;
+    console.warn('Token refresh failed', error);
+    const cause = error instanceof ApiError ? error : undefined;
+    throw new ApiError({
+      status: cause?.status ?? 0,
+      code: cause?.code ?? 'network',
+      message: REFRESH_UNAVAILABLE,
+      requestId: cause?.requestId,
+      retryAfter: cause?.retryAfter,
+    });
   }
 }

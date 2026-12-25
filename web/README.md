@@ -53,7 +53,7 @@ Run `npm run gen:api` after a change to the OpenAPI specs, and commit the result
 ## Tokens
 
 - The access token is kept in memory only. The refresh token is in `sessionStorage`, so a reload keeps the session and closing the tab ends it.
-- Refresh tokens are single use, and reusing one revokes its whole family. The client therefore runs one refresh at a time and retries a request once. If the refresh fails, you are sent to the login page.
+- Refresh tokens are single use, and reusing one revokes its whole family. The client therefore runs one refresh at a time and retries a request once. If the server rejects the refresh token (400 or 401), you are sent to the login page. After a network or server error the token is kept, an error says that signing in is temporarily unavailable, and the next request tries again. If the server had already rotated the token but the response was lost, that next try counts as reuse and you must log in again.
 - Limitation: a duplicated browser tab copies `sessionStorage`. The first tab to refresh wins, and the other one logs both out.
 
 ## Not included

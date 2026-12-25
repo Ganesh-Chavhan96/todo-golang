@@ -28,15 +28,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const restore = useCallback(
+    () =>
+      refreshSession().then(
+        async (refreshed) => {
+          if (!refreshed) return;
+          setStatus('authenticated');
+          await loadUser();
+        },
+        // The refresh token is kept, so this can be tried again.
+        () => setStatus('unavailable'),
+      ),
+    [loadUser],
+  );
+
   // After a reload only the refresh token is left.
   useEffect(() => {
-    if (getRefreshToken() === null) return;
-    void refreshSession().then(async (refreshed) => {
-      if (!refreshed) return;
-      setStatus('authenticated');
-      await loadUser();
-    });
-  }, [loadUser]);
+    if (getRefreshToken() !== null) void restore();
+  }, [restore]);
+
+  const retry = useCallback(() => {
+    setStatus('loading');
+    void restore();
+  }, [restore]);
 
   const signIn = useCallback(
     async (credentials: LoginRequest) => {
@@ -48,8 +62,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ status, user, signIn, signOut: authApi.logout }),
-    [status, user, signIn],
+    () => ({ status, user, signIn, signOut: authApi.logout, retry }),
+    [status, user, signIn, retry],
   );
 
   return <AuthContext value={value}>{children}</AuthContext>;
