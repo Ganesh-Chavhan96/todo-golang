@@ -18,9 +18,10 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/model"
 )
 
-// decodeBody is httpx.DecodeJSON that also rejects a null field, since no field
-// of these requests is nullable and a null would otherwise read as omitted.
-func decodeBody(ctx context.Context, r *http.Request, dst any) error {
+// decodeBody is httpx.DecodeJSON that also rejects a null field, since a null
+// would otherwise read as omitted. The fields named in nullable may be null. dst
+// reads each of them as a json.RawMessage, for validation.nullableString.
+func decodeBody(ctx context.Context, r *http.Request, dst any, nullable ...string) error {
 	var body bytes.Buffer
 	r.Body = io.NopCloser(io.TeeReader(r.Body, &body))
 	if err := httpx.DecodeJSON(exchangeFrom(ctx).w, r, dst); err != nil {
@@ -32,7 +33,7 @@ func decodeBody(ctx context.Context, r *http.Request, dst any) error {
 	}
 	var v validation
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
-		if string(fields[name]) == "null" {
+		if string(fields[name]) == "null" && !slices.Contains(nullable, name) {
 			v.add(name, "must not be null")
 		}
 	}

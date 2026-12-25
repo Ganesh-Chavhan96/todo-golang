@@ -22,8 +22,10 @@ const (
 	projectNotFound    = "project not found"
 	invitationNotFound = "invitation not found"
 	// The Store can't say whether the project or the member is missing.
-	memberNotFound = "not found"
-	ownerOnly      = "only the project owner can do this"
+	memberNotFound  = "not found"
+	ownerOnly       = "only the project owner can do this"
+	todoNotFound    = "todo not found"
+	subtaskNotFound = "subtask not found"
 )
 
 var conflictMessages = map[model.ConflictReason]string{
@@ -33,6 +35,15 @@ var conflictMessages = map[model.ConflictReason]string{
 	model.ReasonExpired:              "the invitation has expired",
 	model.ReasonOwnerCannotLeave:     "the owner can't leave the project",
 	model.ReasonOwnerCannotBeRemoved: "the owner can't be removed",
+	model.ReasonStaleVersion:         "the todo has changed; read it again and retry",
+	model.ReasonProjectTrashed:       "the project is in the trash; restore the project instead",
+}
+
+// referenceIssues says what is wrong with the field of a model.ReferenceError.
+var referenceIssues = map[string]string{
+	model.FieldAssigneeID: "must be a member of the project",
+	model.FieldBeforeID:   "must be another item in the target list",
+	model.FieldAfterID:    "must be another item in the target list",
 }
 
 // Deps is what a Service needs.
@@ -439,6 +450,11 @@ func storeError(op, notFound string, err error) *apperr.Error {
 	if c, ok := errors.AsType[model.ConflictError](err); ok {
 		if msg, known := conflictMessages[c.Reason]; known {
 			return apperr.Conflict(msg)
+		}
+	}
+	if r, ok := errors.AsType[model.ReferenceError](err); ok {
+		if issue, known := referenceIssues[r.Field]; known {
+			return apperr.ValidationFailed("invalid request", apperr.Detail{Field: r.Field, Issue: issue})
 		}
 	}
 	return internal(op, err)

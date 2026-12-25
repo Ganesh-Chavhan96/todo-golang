@@ -58,6 +58,61 @@ func invitationBody(i model.InvitationView) todoapi.Invitation {
 	}
 }
 
+func todoBody(t model.Todo) todoapi.Todo {
+	return todoapi.Todo{
+		Id:              t.ID,
+		ProjectId:       t.ProjectID,
+		Title:           t.Title,
+		Description:     t.Description,
+		Status:          todoapi.TodoStatus(t.Status),
+		Priority:        todoapi.Priority(t.Priority),
+		DueDate:         t.DueDate,
+		AssigneeId:      t.AssigneeID,
+		CreatorId:       t.CreatorID,
+		Position:        t.Position,
+		Version:         t.Version,
+		SubtaskProgress: todoapi.SubtaskProgress{Done: t.Subtasks.Done, Total: t.Subtasks.Total},
+		CreatedAt:       t.CreatedAt,
+		UpdatedAt:       t.UpdatedAt,
+	}
+}
+
+// trashedTodoBody is todoBody with the deletion. The generated type is flat, so
+// the fields are copied one by one.
+func trashedTodoBody(t model.TrashedTodo) todoapi.TrashedTodo {
+	b := todoBody(t.Todo)
+	return todoapi.TrashedTodo{
+		Id:              b.Id,
+		ProjectId:       b.ProjectId,
+		Title:           b.Title,
+		Description:     b.Description,
+		Status:          b.Status,
+		Priority:        b.Priority,
+		DueDate:         b.DueDate,
+		AssigneeId:      b.AssigneeId,
+		CreatorId:       b.CreatorId,
+		Position:        b.Position,
+		Version:         b.Version,
+		SubtaskProgress: b.SubtaskProgress,
+		CreatedAt:       b.CreatedAt,
+		UpdatedAt:       b.UpdatedAt,
+		DeletedAt:       t.DeletedAt,
+		DeletedBy:       t.DeletedBy,
+	}
+}
+
+func subtaskBody(s model.Subtask) todoapi.Subtask {
+	return todoapi.Subtask{
+		Id:        s.ID,
+		TodoId:    s.TodoID,
+		Title:     s.Title,
+		Done:      s.Done,
+		Position:  s.Position,
+		CreatedAt: s.CreatedAt,
+		UpdatedAt: s.UpdatedAt,
+	}
+}
+
 // items converts the items of a page. The result is never nil, so that it
 // marshals to [].
 func items[From, To any](from []From, convert func(From) To) []To {
@@ -75,6 +130,17 @@ func encodeProject(status int) kithttp.EncodeResponseFunc {
 			return err
 		}
 		httpx.WriteJSON(w, status, projectBody(r.Project))
+		return nil
+	}
+}
+
+func encodeTodo(status int) kithttp.EncodeResponseFunc {
+	return func(_ context.Context, w http.ResponseWriter, response any) error {
+		r, err := responseAs[endpoint.TodoResponse](response)
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, status, todoBody(r.Todo))
 		return nil
 	}
 }

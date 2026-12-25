@@ -152,8 +152,9 @@ func build(cfg config.Todo, logger *slog.Logger, telemetry *otel.Telemetry, db *
 		return nil, err
 	}
 
-	svc, err := service.New(service.Deps{
-		Store:  store.New(db),
+	st := store.New(db)
+	projects, err := service.New(service.Deps{
+		Store:  st,
 		Users:  users,
 		Cursor: codec,
 		Logger: logger,
@@ -162,7 +163,25 @@ func build(cfg config.Todo, logger *slog.Logger, telemetry *otel.Telemetry, db *
 		return nil, err
 	}
 
-	api, err := httptransport.NewHandler(endpoint.MakeEndpoints(svc), httptransport.Options{
+	todos, err := service.NewTodoService(service.TodoDeps{Store: st, Projects: st, Cursor: codec})
+	if err != nil {
+		return nil, err
+	}
+	subtasks, err := service.NewSubtaskService(service.SubtaskDeps{Store: st, Cursor: codec})
+	if err != nil {
+		return nil, err
+	}
+	trash, err := service.NewTrashService(service.TrashDeps{Store: st, Projects: st, Cursor: codec})
+	if err != nil {
+		return nil, err
+	}
+
+	api, err := httptransport.NewHandler(endpoint.Endpoints{
+		Projects: endpoint.MakeProjectEndpoints(projects),
+		Todos:    endpoint.MakeTodoEndpoints(todos),
+		Subtasks: endpoint.MakeSubtaskEndpoints(subtasks),
+		Trash:    endpoint.MakeTrashEndpoints(trash),
+	}, httptransport.Options{
 		Verifier:    verifier,
 		Revocations: authn.NewValkeyRevocations(vk),
 		APILimiter:  ratelimit.New(vk, ratelimit.OnFailOpen(hook)),
