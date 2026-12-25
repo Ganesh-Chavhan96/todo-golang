@@ -46,37 +46,119 @@ func NewTodoService(d TodoDeps) (*TodoService, error) {
 }
 
 // ListTodos implements model.TodoService.
-func (s *TodoService) ListTodos(context.Context, string, string, model.TodoFilter, model.PageRequest) (model.Page[model.Todo], error) {
-	// TODO(S5-A)
-	return model.Page[model.Todo]{}, apperr.Internal(errors.New("list todos: not implemented"))
+func (s *TodoService) ListTodos(ctx context.Context, userID, projectID string, filter model.TodoFilter, page model.PageRequest) (model.Page[model.Todo], error) {
+	var none model.Page[model.Todo]
+	bound := model.TodoCursorFilter{
+		CursorFilter: model.CursorFilter{Endpoint: model.EndpointTodos, ParentID: projectID},
+		Status:       filter.Status,
+		AssigneeID:   filter.AssigneeID,
+		Priority:     filter.Priority,
+		Overdue:      filter.Overdue,
+		Query:        filter.Query,
+	}
+	var after *model.TodoKey
+	if page.Cursor != "" {
+		after = &model.TodoKey{}
+		sort, keys := todoCursor(filter.Sort, after)
+		if err := s.cursor.Decode(page.Cursor, sort, bound, keys...); err != nil {
+			return none, err
+		}
+	}
+	if _, err := s.projects.Project(ctx, projectID, userID); err != nil {
+		return none, storeError("list todos", projectNotFound, err)
+	}
+	rows, err := s.store.ListTodos(ctx, projectID, filter, s.time(), after, page.Limit)
+	if err != nil {
+		return none, storeError("list todos", projectNotFound, err)
+	}
+	var next *string
+	if len(rows) > page.Limit {
+		rows = rows[:page.Limit]
+		last := rows[len(rows)-1]
+		sort, keys := todoCursor(filter.Sort, &model.TodoKey{
+			Status: last.Status, Position: last.Position, DueDate: last.DueDate, CreatedAt: last.CreatedAt, ID: last.ID,
+		})
+		token, err := s.cursor.Encode(sort, bound, keys)
+		if err != nil {
+			return none, internal("encode cursor", err)
+		}
+		next = &token
+	}
+	return model.Page[model.Todo]{Items: append([]model.Todo{}, rows...), NextCursor: next}, nil
+}
+
+// todoCursor returns the cursor sort name of sort, and pointers to the fields of
+// key that its cursor holds, in order. Decode fills them, and Encode reads them.
+func todoCursor(sort model.TodoSort, key *model.TodoKey) (string, []any) {
+	switch sort {
+	case model.TodoSortDueDate:
+		return model.SortTodosDueDate, []any{&key.DueDate, &key.ID}
+	case model.TodoSortCreatedAt:
+		return model.SortTodosCreatedAt, []any{&key.CreatedAt, &key.ID}
+	}
+	return model.SortTodosPosition, []any{&key.Status, &key.Position, &key.ID}
 }
 
 // CreateTodo implements model.TodoService.
-func (s *TodoService) CreateTodo(context.Context, string, string, model.NewTodo) (model.Todo, error) {
-	// TODO(S5-A)
-	return model.Todo{}, apperr.Internal(errors.New("create todo: not implemented"))
+func (s *TodoService) CreateTodo(ctx context.Context, userID, projectID string, in model.NewTodo) (model.Todo, error) {
+	id, err := newID()
+	if err != nil {
+		return model.Todo{}, apperr.Internal(err)
+	}
+	now := s.time()
+	t, err := s.store.CreateTodo(ctx, model.Todo{
+		ID:          id,
+		ProjectID:   projectID,
+		Title:       in.Title,
+		Description: in.Description,
+		Status:      in.Status,
+		Priority:    in.Priority,
+		DueDate:     in.DueDate,
+		AssigneeID:  in.AssigneeID,
+		CreatorID:   userID,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	})
+	if err != nil {
+		return model.Todo{}, storeError("create todo", projectNotFound, err)
+	}
+	return t, nil
 }
 
 // GetTodo implements model.TodoService.
-func (s *TodoService) GetTodo(context.Context, string, string) (model.Todo, error) {
-	// TODO(S5-A)
-	return model.Todo{}, apperr.Internal(errors.New("get todo: not implemented"))
+func (s *TodoService) GetTodo(ctx context.Context, userID, todoID string) (model.Todo, error) {
+	t, err := s.store.Todo(ctx, todoID, userID)
+	if err != nil {
+		return model.Todo{}, storeError("get todo", todoNotFound, err)
+	}
+	return t, nil
 }
 
 // UpdateTodo implements model.TodoService.
-func (s *TodoService) UpdateTodo(context.Context, string, string, model.TodoPatch) (model.Todo, error) {
-	// TODO(S5-A)
-	return model.Todo{}, apperr.Internal(errors.New("update todo: not implemented"))
+func (s *TodoService) UpdateTodo(ctx context.Context, userID, todoID string, patch model.TodoPatch) (model.Todo, error) {
+	t, err := s.store.UpdateTodo(ctx, todoID, userID, patch, s.time())
+	if err != nil {
+		return model.Todo{}, storeError("update todo", todoNotFound, err)
+	}
+	return t, nil
 }
 
 // MoveTodo implements model.TodoService.
-func (s *TodoService) MoveTodo(context.Context, string, string, model.TodoMove) (model.Todo, error) {
-	// TODO(S5-A)
-	return model.Todo{}, apperr.Internal(errors.New("move todo: not implemented"))
+func (s *TodoService) MoveTodo(ctx context.Context, userID, todoID string, move model.TodoMove) (model.Todo, error) {
+	t, err := s.store.MoveTodo(ctx, todoID, userID, move, s.time())
+	if err != nil {
+		return model.Todo{}, storeError("move todo", todoNotFound, err)
+	}
+	return t, nil
 }
 
 // DeleteTodo implements model.TodoService.
-func (s *TodoService) DeleteTodo(context.Context, string, string) error {
-	// TODO(S5-A)
-	return apperr.Internal(errors.New("delete todo: not implemented"))
+func (s *TodoService) DeleteTodo(ctx context.Context, userID, todoID string) error {
+	if err := s.store.TrashTodo(ctx, todoID, userID, s.time()); err != nil {
+		return storeError("trash todo", todoNotFound, err)
+	}
+	return nil
 }
+
+// time is now as the Store keeps it.
+func (s *TodoService) time() time.Time { return model.TruncateTime(s.now()) }

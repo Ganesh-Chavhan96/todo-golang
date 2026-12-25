@@ -1,4 +1,5 @@
-// Package store is the SQLite implementation of model.Store.
+// Package store is the SQLite implementation of model.Store, model.TodoStore,
+// model.SubtaskStore and model.TrashStore.
 package store
 
 import (
@@ -15,7 +16,8 @@ import (
 
 var _ model.Store = (*Store)(nil)
 
-// Store persists projects, members and invitations in todo.db.
+// Store persists projects, members, invitations, todos and subtasks in todo.db,
+// and serves the trash.
 type Store struct {
 	db *sqlitex.DB
 }

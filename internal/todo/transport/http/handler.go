@@ -37,8 +37,8 @@ type Options struct {
 type handleFunc func(pattern string, e kitendpoint.Endpoint, dec kithttp.DecodeRequestFunc, enc kithttp.EncodeResponseFunc)
 
 // NewHandler returns the handler of the todo REST API and of Swagger UI at
-// /docs/todo/. It has no health or metrics
-// endpoints and no httpx.Chain, which the caller adds.
+// /docs/todo/. It has no health or metrics endpoints and no httpx.Chain, which
+// the caller adds.
 func NewHandler(eps endpoint.Endpoints, opts Options) (http.Handler, error) {
 	switch {
 	case opts.Verifier == nil:
