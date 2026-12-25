@@ -68,7 +68,10 @@ export function useBoard(projectId: string) {
     [projectId, patch],
   );
 
-  /** Shows the new order at once, and reloads the board if the server refuses. */
+  /**
+   * Shows the new order at once. If the server refuses, puts the previous order
+   * back and reloads the board.
+   */
   const drop = async (dropped: Drop) => {
     const idsOf = (status: TodoStatus) => columns[status].items.map((todo) => todo.id);
     const ids: ColumnIds = {
@@ -84,6 +87,7 @@ export function useBoard(projectId: string) {
 
     const byId = new Map(columns[to].items.map((item) => [item.id, item]));
     byId.set(todo.id, { ...todo, status: to });
+    const previous = columns;
     setColumns((current) => ({
       ...current,
       [from]: {
@@ -102,6 +106,9 @@ export function useBoard(projectId: string) {
       }));
     } catch (error) {
       setMoveError(`Couldn't move "${todo.title}": ${errorMessage(error)}`);
+      // Restore first: the reload can fail too.
+      patch(from, () => ({ items: previous[from].items }));
+      patch(to, () => ({ items: previous[to].items }));
       await reload();
     } finally {
       setMoving(false);

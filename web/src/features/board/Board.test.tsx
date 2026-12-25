@@ -40,11 +40,22 @@ const todo: Todo = {
   updated_at: '2026-12-23T12:00:00Z',
 };
 
-/** A board with one pending todo. moveResult answers the move request. */
-async function open(moveResult: Promise<Response>) {
+/**
+ * A board with the given pending todos. moveResult answers the move request.
+ * reloadResult, if given, answers the column loads that follow the move.
+ */
+async function open(
+  moveResult: Promise<Response>,
+  { pending = [todo], reloadResult }: { pending?: Todo[]; reloadResult?: () => Response } = {},
+) {
+  let moved = false;
   const calls = mockFetch((call) => {
-    if (call.method === 'POST') return moveResult;
-    const items = call.path.includes('status=pending') ? [todo] : [];
+    if (call.method === 'POST') {
+      moved = true;
+      return moveResult;
+    }
+    if (moved && reloadResult) return reloadResult();
+    const items = call.path.includes('status=pending') ? pending : [];
     return json({ items, next_cursor: null });
   });
   render(
@@ -119,6 +130,30 @@ describe('board move', () => {
       `Couldn't move "Learn Go": ${message}`,
     );
     expect(await column('Pending').findByRole('link', { name: 'Learn Go' })).toBeInTheDocument();
+    expect(column('Done').queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('restores the previous order when the reload fails too', async () => {
+    const move = deferred();
+    const other: Todo = { ...todo, id: 't2', title: 'Learn SQL', position: 2048 };
+    await open(move.promise, {
+      pending: [todo, other],
+      reloadResult: () => apiError(500, 'internal', 'Reload broke.'),
+    });
+    const titles = () =>
+      column('Pending')
+        .queryAllByRole('link')
+        .map((link) => link.textContent);
+
+    dropOnDone();
+    expect(titles()).toEqual(['Learn SQL']);
+
+    move.resolve(apiError(500, 'internal', 'Move broke.'));
+
+    // Each column reports its own failed load.
+    expect(await screen.findAllByText('Reload broke.')).toHaveLength(3);
+    expect(screen.getByText(`Couldn't move "Learn Go": Move broke.`)).toBeInTheDocument();
+    expect(titles()).toEqual(['Learn Go', 'Learn SQL']);
     expect(column('Done').queryByRole('link')).not.toBeInTheDocument();
   });
 });
