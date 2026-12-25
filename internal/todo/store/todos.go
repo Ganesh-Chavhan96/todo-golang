@@ -69,6 +69,9 @@ func listTodosQuery(projectID string, filter model.TodoFilter, now time.Time, af
 		if after != nil {
 			where("(t.created_at, t.id) > (?, ?)", sqlitex.FormatTime(after.CreatedAt), after.ID)
 		}
+	// A move between two pages can repeat or skip the moved todo, and one that
+	// renumbers its column can do so to todos that never moved. Inserts can't
+	// (AC-19.7).
 	case filter.Status != nil: // by position in one column
 		order = "t.position, t.id"
 		if after != nil {
