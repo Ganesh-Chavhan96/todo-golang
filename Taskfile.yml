@@ -2,6 +2,9 @@ version: '3'
 
 vars:
   COMPOSE: docker compose -f deploy/compose/compose.yaml
+  K3D_CLUSTER: todo-golang
+  K3D_CONTEXT: k3d-todo-golang
+  KUBECTL: kubectl --context k3d-todo-golang -n todo
 
 tasks:
   secrets:
@@ -93,3 +96,82 @@ tasks:
     desc: Lint the OpenAPI specs
     cmds:
       - npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
+
+  k3d:up:
+    desc: Deploy the app to a local k3d cluster (creates the cluster if needed)
+    cmds:
+      - task: k3d:secret-files
+      - task: k3d:cluster
+      - task: k3d:images
+      - task: k3d:apply
+
+  k3d:down:
+    desc: Delete the k3d cluster, with its data
+    cmds:
+      - k3d cluster delete {{.K3D_CLUSTER}}
+
+  k3d:smoke:
+    desc: Check the deployment through the ingress, Zipkin and Prometheus
+    cmds:
+      - go run ./deploy/k8s/smoke -context {{.K3D_CONTEXT}}
+
+  k3d:logs:
+    desc: Follow the logs of a deployment in k3d (add "-- todo"; auth by default)
+    cmds:
+      - '{{.KUBECTL}} logs -f deployment/{{.CLI_ARGS | default "auth"}}'
+
+  k3d:zipkin:
+    desc: Open Zipkin of k3d at http://127.0.0.1:19411 until Ctrl+C
+    cmds:
+      - '{{.KUBECTL}} port-forward service/zipkin 19411:9411'
+
+  k3d:prometheus:
+    desc: Open Prometheus of k3d at http://127.0.0.1:19090 until Ctrl+C
+    cmds:
+      - '{{.KUBECTL}} port-forward service/prometheus 19090:9090'
+
+  k3d:secret-files:
+    internal: true
+    status:
+      - test -f deploy/compose/.env
+      - test -f deploy/compose/secrets/jwt_private.pem
+      - test -f deploy/compose/secrets/jwt_public.pem
+    cmds:
+      - task: secrets
+
+  k3d:cluster:
+    internal: true
+    cmds:
+      - k3d cluster list {{.K3D_CLUSTER}} >/dev/null 2>&1 || k3d cluster create --config deploy/k8s/k3d.yaml
+      # For a cluster that was stopped, for example by a restart of Docker.
+      - k3d cluster start {{.K3D_CLUSTER}}
+
+  k3d:images:
+    internal: true
+    cmds:
+      - docker build -q -t todo-golang/auth:k3d -f deploy/auth.Dockerfile .
+      - docker build -q -t todo-golang/todo:k3d -f deploy/todo.Dockerfile .
+      - docker build -q -t todo-golang/web:k3d web
+      - k3d image import -c {{.K3D_CLUSTER}} todo-golang/auth:k3d todo-golang/todo:k3d todo-golang/web:k3d
+
+  k3d:apply:
+    internal: true
+    cmds:
+      # k3s installs Traefik after the cluster is up.
+      - kubectl --context {{.K3D_CONTEXT}} wait --for=create crd/ingressroutes.traefik.io crd/middlewares.traefik.io --timeout=300s
+      - kubectl --context {{.K3D_CONTEXT}} wait --for=condition=Established crd/ingressroutes.traefik.io crd/middlewares.traefik.io --timeout=60s
+      - kubectl --context {{.K3D_CONTEXT}} -n kube-system wait --for=create deployment/traefik --timeout=300s
+      - kubectl --context {{.K3D_CONTEXT}} -n kube-system rollout status deployment/traefik --timeout=300s
+      # The namespace goes first, for the secrets. They are built from the local
+      # files that "task secrets" writes, and are never rendered by Kustomize.
+      # Server-side apply keeps no copy of them in an annotation.
+      - kubectl --context {{.K3D_CONTEXT}} apply --server-side -f deploy/k8s/base/namespace.yaml
+      - '{{.KUBECTL}} create secret generic app-env --from-env-file=deploy/compose/.env --dry-run=client -o yaml | {{.KUBECTL}} apply --server-side -f -'
+      - '{{.KUBECTL}} create secret generic jwt-private --from-file=deploy/compose/secrets/jwt_private.pem --dry-run=client -o yaml | {{.KUBECTL}} apply --server-side -f -'
+      - '{{.KUBECTL}} create secret generic jwt-public --from-file=deploy/compose/secrets/jwt_public.pem --dry-run=client -o yaml | {{.KUBECTL}} apply --server-side -f -'
+      - kubectl --context {{.K3D_CONTEXT}} apply -k deploy/k8s/overlays/k3d
+      # The image tags and secret names don't change, so restart to pick up new
+      # images and secrets.
+      - '{{.KUBECTL}} rollout restart deployment/auth deployment/todo deployment/web'
+      - for: [valkey, elasticmq, zipkin, otel-collector, prometheus, auth, todo, web]
+        cmd: '{{.KUBECTL}} rollout status deployment/{{.ITEM}} --timeout=300s'

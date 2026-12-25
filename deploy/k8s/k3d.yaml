@@ -1,0 +1,34 @@
+# Local cluster for "task k3d:up". See README.md.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: todo-golang
+# The k3s version also pins the Traefik that ships with it.
+image: rancher/k3s:v1.35.5-k3s1
+servers: 1
+agents: 0
+kubeAPI:
+  hostIP: 127.0.0.1
+ports:
+  # Compose uses 8080, so both stacks can run at once.
+  - port: 127.0.0.1:9080:80
+    nodeFilters:
+      - loadbalancer
+options:
+  k3d:
+    wait: true
+    timeout: 180s
+  k3s:
+    extraArgs:
+      # The default, set here because TRUSTED_PROXIES in overlays/k3d names it.
+      - arg: --cluster-cidr=10.42.0.0/16
+        nodeFilters:
+          - server:*
+      # Nothing here reads resource metrics.
+      - arg: --disable=metrics-server
+        nodeFilters:
+          - server:*
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    # Your current context stays as it is. The tasks name theirs.
+    switchCurrentContext: false
