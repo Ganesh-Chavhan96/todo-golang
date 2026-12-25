@@ -1,4 +1,4 @@
-import { Link, Outlet, useNavigate } from 'react-router';
+import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useAuth } from '../features/auth/auth-context.ts';
 import { useAction } from './useAction.ts';
 
@@ -20,7 +20,11 @@ export function Layout() {
     <>
       <header className="topbar">
         <nav aria-label="Main">
-          <Link to="/">Projects</Link>
+          <NavLink to="/" end>
+            Projects
+          </NavLink>
+          <NavLink to="/invitations">Invitations</NavLink>
+          <NavLink to="/trash">Trashed projects</NavLink>
         </nav>
         <div>
           {user && <span>{user.display_name}</span>}

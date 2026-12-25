@@ -1,6 +1,7 @@
 import { useState, type SyntheticEvent } from 'react';
 import { Link, Navigate, useLocation } from 'react-router';
 import { ErrorMessage } from '../../components/ErrorMessage.tsx';
+import { PageHeading } from '../../components/PageHeading.tsx';
 import { useAction } from '../../components/useAction.ts';
 import { useAuth } from './auth-context.ts';
 
@@ -25,7 +26,7 @@ export function LoginPage() {
 
   return (
     <main className="narrow">
-      <h1>Log in</h1>
+      <PageHeading>Log in</PageHeading>
       {state.registered !== undefined && <p role="status">Account created. You can log in now.</p>}
       <form onSubmit={onSubmit}>
         <label>

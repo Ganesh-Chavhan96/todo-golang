@@ -1,4 +1,4 @@
-import { useCallback, useState, type SyntheticEvent } from 'react';
+import { useCallback, useRef, useState, type SyntheticEvent } from 'react';
 import { mergePage } from '../../api/pages.ts';
 import { createSubtask, deleteSubtask, listSubtasks, updateSubtask } from '../../api/todos.ts';
 import type { Subtask } from '../../api/types.ts';
@@ -10,6 +10,9 @@ export function Subtasks({ todoId }: { todoId: string }) {
   const fetchPage = useCallback((cursor?: string) => listSubtasks(todoId, cursor), [todoId]);
   const { items, setItems, loading, error, hasMore, loadMore, retry } = usePagedList(fetchPage);
   const { pending, failure, run } = useAction();
+  // Its own state, so that saving a checkbox disables nothing and keeps the focus.
+  const toggles = useAction();
+  const saving = useRef(new Set<string>());
   const [title, setTitle] = useState('');
   const done = items.filter((item) => item.done).length;
 
@@ -22,11 +25,19 @@ export function Subtasks({ todoId }: { todoId: string }) {
     });
   };
 
-  const toggle = (subtask: Subtask) =>
-    void run(async () => {
-      const saved = await updateSubtask(subtask.id, { done: !subtask.done });
-      setItems((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+  const toggle = (subtask: Subtask) => {
+    // A second click while the first is saving is ignored.
+    if (saving.current.has(subtask.id)) return;
+    saving.current.add(subtask.id);
+    void toggles.run(async () => {
+      try {
+        const saved = await updateSubtask(subtask.id, { done: !subtask.done });
+        setItems((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+      } finally {
+        saving.current.delete(subtask.id);
+      }
     });
+  };
 
   const remove = (subtask: Subtask) =>
     void run(async () => {
@@ -46,12 +57,7 @@ export function Subtasks({ todoId }: { todoId: string }) {
         {items.map((subtask) => (
           <li key={subtask.id} className="subtask">
             <label>
-              <input
-                type="checkbox"
-                checked={subtask.done}
-                disabled={pending}
-                onChange={() => toggle(subtask)}
-              />
+              <input type="checkbox" checked={subtask.done} onChange={() => toggle(subtask)} />
               <span className={subtask.done ? 'done' : undefined}>{subtask.title}</span>
             </label>
             <button
@@ -67,6 +73,7 @@ export function Subtasks({ todoId }: { todoId: string }) {
       </ul>
       {loading && <p role="status">Loading…</p>}
       <ErrorMessage error={error} />
+      <ErrorMessage error={toggles.failure?.error} />
       {error !== null && (
         <button type="button" onClick={retry}>
           Retry

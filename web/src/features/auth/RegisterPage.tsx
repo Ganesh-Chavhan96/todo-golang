@@ -2,6 +2,7 @@ import { useState, type SyntheticEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router';
 import { register } from '../../api/auth.ts';
 import { ErrorMessage } from '../../components/ErrorMessage.tsx';
+import { PageHeading } from '../../components/PageHeading.tsx';
 import { useAction } from '../../components/useAction.ts';
 import { useAuth } from './auth-context.ts';
 import type { LoginState } from './LoginPage.tsx';
@@ -35,7 +36,7 @@ export function RegisterPage() {
 
   return (
     <main className="narrow">
-      <h1>Register</h1>
+      <PageHeading>Register</PageHeading>
       <form onSubmit={onSubmit}>
         <label>
           Email

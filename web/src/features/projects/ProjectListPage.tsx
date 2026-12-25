@@ -2,6 +2,7 @@ import { useState, type SyntheticEvent } from 'react';
 import { Link } from 'react-router';
 import { createProject, listProjects } from '../../api/projects.ts';
 import { ErrorMessage } from '../../components/ErrorMessage.tsx';
+import { PageHeading } from '../../components/PageHeading.tsx';
 import { useAction } from '../../components/useAction.ts';
 import { usePagedList } from '../../components/usePagedList.ts';
 
@@ -24,7 +25,7 @@ export function ProjectListPage() {
 
   return (
     <>
-      <h1>Your projects</h1>
+      <PageHeading>Your projects</PageHeading>
       <form className="panel" onSubmit={onSubmit} aria-label="New project">
         <label>
           Project name

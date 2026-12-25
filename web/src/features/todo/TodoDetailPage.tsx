@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../api/errors.ts';
 import { listAllMembers } from '../../api/projects.ts';
-import { getTodo, updateTodo } from '../../api/todos.ts';
+import { deleteTodo, getTodo, updateTodo } from '../../api/todos.ts';
 import type { Member, Todo, TodoUpdate } from '../../api/types.ts';
 import { ErrorMessage } from '../../components/ErrorMessage.tsx';
+import { PageHeading } from '../../components/PageHeading.tsx';
 import { useAction } from '../../components/useAction.ts';
 import { Subtasks } from './Subtasks.tsx';
 import { TodoForm } from './TodoForm.tsx';
@@ -20,6 +21,7 @@ function TodoDetail({ todoId }: { todoId: string }) {
   const [membersError, setMembersError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const { pending, failure, run } = useAction();
+  const navigate = useNavigate();
 
   const show = (todo: Todo) =>
     setLoaded((current) => ({ todo, revision: (current?.revision ?? 0) + 1 }));
@@ -47,10 +49,16 @@ function TodoDetail({ todoId }: { todoId: string }) {
       }
     });
 
+  const trash = (projectId: string) =>
+    void run(async () => {
+      await deleteTodo(todoId);
+      await navigate(`/projects/${projectId}`);
+    });
+
   if (loadError !== null) {
     return (
       <>
-        <h1>Todo unavailable</h1>
+        <PageHeading>Todo unavailable</PageHeading>
         <ErrorMessage error={loadError} />
         <Link to="/">Back to your projects</Link>
       </>
@@ -61,7 +69,7 @@ function TodoDetail({ todoId }: { todoId: string }) {
   return (
     <>
       <Link to={`/projects/${todo.project_id}`}>Back to the board</Link>
-      <h1>{todo.title}</h1>
+      <PageHeading>{todo.title}</PageHeading>
       {notice !== null && (
         <p className="notice" role="status">
           {notice}
@@ -71,6 +79,9 @@ function TodoDetail({ todoId }: { todoId: string }) {
       <ErrorMessage error={membersError} />
       <TodoForm key={revision} todo={todo} members={members} pending={pending} onSave={save} />
       <Subtasks todoId={todo.id} />
+      <button type="button" disabled={pending} onClick={() => trash(todo.project_id)}>
+        Move to trash
+      </button>
     </>
   );
 }

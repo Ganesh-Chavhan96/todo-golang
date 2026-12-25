@@ -27,6 +27,29 @@ main.narrow {
   border-bottom: 1px solid #d5d8e0;
 }
 
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+nav a[aria-current='page'] {
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
 .topbar span {
   margin-right: 0.75rem;
 }

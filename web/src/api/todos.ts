@@ -43,6 +43,10 @@ export function moveTodo(id: string, body: TodoMove): Promise<Todo> {
   return request<Todo>(`${todoPath(id)}/move`, { method: 'POST', body });
 }
 
+export function deleteTodo(id: string): Promise<undefined> {
+  return request<undefined>(todoPath(id), { method: 'DELETE' });
+}
+
 export function listSubtasks(todoId: string, cursor?: string): Promise<SubtaskPage> {
   return request<SubtaskPage>(withQuery(`${todoPath(todoId)}/subtasks`, { cursor }));
 }
