@@ -83,6 +83,9 @@ func endPosition(ctx context.Context, tx *sql.Tx, scope positionScope, movingID 
 // At most one may be set. It returns a model.ReferenceError if that one is
 // movingID or isn't in the list.
 //
+// Positions can be zero or negative after a move before the first item; only
+// their order matters (int64).
+//
 // If there is no gap left between the neighbors, it renumbers the other items of
 // the list in tx, changing nothing but their positions. The caller stores the
 // returned position of movingID in tx.
