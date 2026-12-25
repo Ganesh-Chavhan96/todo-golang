@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { Todo } from '../../api/types.ts';
 import { apiError, json, mockFetch } from '../../test/http.ts';
+import { renderAt } from '../../test/render.tsx';
 import { TodoDetailPage } from './TodoDetailPage.tsx';
 
 const todo: Todo = {
@@ -54,5 +55,19 @@ describe('todo detail', () => {
       version: 3,
       title: 'Learn Rust',
     });
+  });
+
+  it('moves the todo to trash and goes back to the board', async () => {
+    const calls = mockFetch((call) => {
+      if (call.method === 'DELETE') return new Response(null, { status: 204 });
+      if (call.path === '/api/v1/todos/t1') return json(todo);
+      return json({ items: [], next_cursor: null });
+    });
+    renderAt('/todos/t1', '/todos/:todoId', <TodoDetailPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Move to trash' }));
+
+    expect(await screen.findByText('Another screen')).toBeInTheDocument();
+    expect(calls.some((call) => call.method === 'DELETE')).toBe(true);
   });
 });

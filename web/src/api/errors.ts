@@ -61,6 +61,11 @@ export async function toApiError(response: Response): Promise<ApiError> {
   });
 }
 
+/** The item is gone or has changed, so the list that shows it is out of date. */
+export function isStale(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 404 || error.status === 409);
+}
+
 /** A message for the user, for anything that was thrown. */
 export function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) return 'Something went wrong.';

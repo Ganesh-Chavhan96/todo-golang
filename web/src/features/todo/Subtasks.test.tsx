@@ -104,4 +104,27 @@ describe('subtask panel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Not found.');
     expect(checkbox).not.toBeChecked();
   });
+
+  it('keeps the focus and the other controls while a checkbox saves', async () => {
+    let answer: (response: Response) => void = () => {};
+    const calls = mockFetch((call) =>
+      call.method === 'PATCH'
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : page(subtask),
+    );
+    open();
+    const checkbox = await screen.findByRole('checkbox', { name: 'Read the tour' });
+
+    await userEvent.click(checkbox);
+    await userEvent.click(checkbox);
+
+    expect(checkbox).toBeEnabled();
+    expect(checkbox).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Add subtask' })).toBeEnabled();
+    expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1);
+
+    answer(json({ ...subtask, done: true }));
+    expect(await screen.findByText('1 of 1 done')).toBeInTheDocument();
+    expect(checkbox).toHaveFocus();
+  });
 });

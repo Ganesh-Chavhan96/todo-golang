@@ -48,6 +48,14 @@ export function usePagedList<T extends { id: string }>(
     fetchInto(cursor ?? undefined);
   };
 
+  /** Starts again from the first page. */
+  const reload = () => {
+    setCursor(null);
+    setLoading(true);
+    setError(null);
+    fetchInto();
+  };
+
   return {
     items,
     setItems,
@@ -56,5 +64,6 @@ export function usePagedList<T extends { id: string }>(
     hasMore: cursor !== null,
     loadMore: load,
     retry: load,
+    reload,
   };
 }

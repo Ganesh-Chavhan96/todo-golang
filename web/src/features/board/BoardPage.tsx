@@ -1,38 +1,45 @@
-import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { getProject } from '../../api/projects.ts';
+import { useNavigate, useParams } from 'react-router';
+import { deleteProject } from '../../api/projects.ts';
 import type { Project } from '../../api/types.ts';
 import { ErrorMessage } from '../../components/ErrorMessage.tsx';
+import { useAction } from '../../components/useAction.ts';
+import { ProjectShell } from '../projects/ProjectShell.tsx';
 import { Board } from './Board.tsx';
 
-function ProjectBoard({ projectId }: { projectId: string }) {
-  const [project, setProject] = useState<Project | null>(null);
-  const [error, setError] = useState<unknown>(null);
+function TrashProject({ project }: { project: Project }) {
+  const { pending, failure, run } = useAction();
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    getProject(projectId).then(setProject, setError);
-  }, [projectId]);
+  const onClick = () => {
+    const question = `Move "${project.name}" and its todos to trash? Pending invitations are cancelled.`;
+    if (!window.confirm(question)) return;
+    void run(async () => {
+      await deleteProject(project.id);
+      await navigate('/');
+    });
+  };
 
-  if (error !== null) {
-    return (
-      <>
-        <h1>Project unavailable</h1>
-        <ErrorMessage error={error} />
-        <Link to="/">Back to your projects</Link>
-      </>
-    );
-  }
-  if (!project) return <p role="status">Loading…</p>;
   return (
     <>
-      <h1>{project.name}</h1>
-      {project.description !== '' && <p>{project.description}</p>}
-      <Board projectId={projectId} />
+      <ErrorMessage error={failure?.error} />
+      <button type="button" disabled={pending} onClick={onClick}>
+        Move project to trash
+      </button>
     </>
   );
 }
 
 export function BoardPage() {
   const { projectId = '' } = useParams();
-  return <ProjectBoard key={projectId} projectId={projectId} />;
+  return (
+    <ProjectShell key={projectId} projectId={projectId} title={(project) => project.name}>
+      {(project) => (
+        <>
+          {project.description !== '' && <p>{project.description}</p>}
+          <Board projectId={projectId} />
+          {project.role === 'owner' && <TrashProject project={project} />}
+        </>
+      )}
+    </ProjectShell>
+  );
 }

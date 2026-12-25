@@ -1,6 +1,6 @@
 # Web frontend
 
-A small React, Vite and TypeScript app: login and register, project list, Kanban board with drag and drop, and todo detail with subtasks.
+A small React, Vite and TypeScript app: login and register, project list, Kanban board with drag and drop, todo detail with subtasks, the invitation inbox, member management, trash and a per-project activity feed.
 
 It is served from the same origin as the API, so there is no CORS.
 
@@ -43,19 +43,15 @@ Run `npm run gen:api` after a change to the OpenAPI specs, and commit the result
 
 ## Layout
 
-| Path             | Contents                                                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------ |
-| `src/api`        | HTTP client, session and token refresh, error mapping, calls per resource, generated types |
-| `src/features`   | `auth`, `projects`, `board` and `todo` screens                                             |
-| `src/components` | Shared components and hooks                                                                |
-| `src/test`       | Test setup and the `fetch` mock                                                            |
+| Path             | Contents                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------- |
+| `src/api`        | HTTP client, session and token refresh, error mapping, calls per resource, generated types    |
+| `src/features`   | `auth`, `projects`, `board`, `todo`, `invitations`, `members`, `trash` and `activity` screens |
+| `src/components` | Shared components and hooks                                                                   |
+| `src/test`       | Test setup and the `fetch` mock                                                               |
 
 ## Tokens
 
 - The access token is kept in memory only. The refresh token is in `sessionStorage`, so a reload keeps the session and closing the tab ends it.
 - Refresh tokens are single use, and reusing one revokes its whole family. The client therefore runs one refresh at a time and retries a request once. If the server rejects the refresh token (400 or 401), you are sent to the login page. After a network or server error the token is kept, an error says that signing in is temporarily unavailable, and the next request tries again. If the server had already rotated the token but the response was lost, that next try counts as reuse and you must log in again.
 - Limitation: a duplicated browser tab copies `sessionStorage`. The first tab to refresh wins, and the other one logs both out.
-
-## Not included
-
-The invitation inbox, member management, trash and activity feed screens aren't built yet.

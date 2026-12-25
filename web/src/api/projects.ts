@@ -15,6 +15,24 @@ export function getProject(id: string): Promise<Project> {
   return request<Project>(path(id));
 }
 
+export function deleteProject(id: string): Promise<undefined> {
+  return request<undefined>(path(id), { method: 'DELETE' });
+}
+
+export function listMembers(projectId: string, cursor?: string): Promise<MemberPage> {
+  return request<MemberPage>(withQuery(`${path(projectId)}/members`, { cursor }));
+}
+
+export function removeMember(projectId: string, userId: string): Promise<undefined> {
+  return request<undefined>(`${path(projectId)}/members/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function leaveProject(projectId: string): Promise<undefined> {
+  return request<undefined>(`${path(projectId)}/leave`, { method: 'POST' });
+}
+
 export async function listAllMembers(projectId: string): Promise<Member[]> {
   const members: Member[] = [];
   let cursor: string | undefined;
