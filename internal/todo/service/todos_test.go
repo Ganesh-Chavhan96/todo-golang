@@ -215,3 +215,19 @@ func TestTodoProjectNotFound(t *testing.T) {
 	_, err = s.CreateTodo(t.Context(), "u", "p", model.NewTodo{})
 	wantError(t, err, 404, apperr.CodeNotFound, projectNotFound)
 }
+
+// A cursor of another list of the same project is no todo cursor (AC-19.5).
+func TestListTodosRefusesCursorOfAnotherEndpoint(t *testing.T) {
+	s, _ := newTodoEnv(t)
+	id := "a"
+	token, err := s.cursor.Encode(model.SortTodosPosition, model.TodoCursorFilter{
+		CursorFilter: model.CursorFilter{Endpoint: model.EndpointTrashedTodos, ParentID: "p"},
+	}, []any{model.TodoPending, int64(1), id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.ListTodos(t.Context(), "u", "p", model.TodoFilter{}, model.PageRequest{Limit: 1, Cursor: token})
+	if e, ok := errors.AsType[*apperr.Error](err); !ok || e.Code != apperr.CodeInvalidCursor {
+		t.Errorf("%v", err)
+	}
+}
