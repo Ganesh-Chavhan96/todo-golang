@@ -229,17 +229,18 @@ Metrics:
 | `outbox_unsent` (gauge) | None |
 | `outbox_lag_seconds` (gauge): age of the oldest unsent event, or 0 | None |
 | `outbox_send_errors_total` | None |
+| `outbox_parked_total` | None |
 | `events_consumed_total`, duplicates included | None |
 | `events_consume_failures_total` | None |
 | `sqs_dlq_messages` (gauge) | None |
 
-The last six are of the todo service only. The gauges are read when `/metrics` is scraped, and a gauge is absent if its source (SQLite or SQS) can't be read.
+The last seven are of the todo service only. The gauges are read when `/metrics` is scraped, and a gauge is absent if its source (SQLite or SQS) can't be read.
 
 Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server, nor SQS: while SQS is down, writes still succeed and their events wait in the outbox, so only the activity feed lags. `outbox_lag_seconds` shows that. The services start while Valkey is down ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)): the client connects on a later command, `/readyz` returns 503 until Valkey answers, and the [fail policy](#fail-policy) applies.
 
 Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. The config types also log and print without their secrets (`String`, `GoString`, `LogValue`, and `json:"-"` on secret fields).
 
-Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. The `client.address` and `network.peer.address` attributes of traces are masked the same way ([#78](https://github.com/Ganesh-Chavhan96/todo-golang/issues/78)), and `client.address` follows the Client IP rule above, so a client can't spoof it. The error log of the HTTP server drops addresses.
+Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. The `client.address` and `network.peer.address` attributes of traces are masked the same way ([#78](https://github.com/Ganesh-Chavhan96/todo-golang/issues/78)), and `client.address` follows the Client IP rule above, so a client can't spoof it. Outside logs and traces, the full address is kept only in the short-lived per-IP login rate-limit key in Valkey. The error log of the HTTP server drops addresses.
 
 The REST APIs are public endpoints, so they don't trust a client's trace context: each request starts a new trace, with a span link to an inbound `traceparent`, and inbound `tracestate` and `baggage` are dropped. A client therefore can't pick trace IDs or the sampling decision, or pass baggage downstream.
 
@@ -336,7 +337,7 @@ Types:
 Delivery:
 
 - **Transactional outbox**: the change and its outbox row go in one transaction
-- **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only
+- **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only. An event that the queue can never accept is parked instead, so it blocks nothing ([Delivery](events.md#delivery))
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
 - **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
 - **Retention and replay**: sent outbox rows are deleted 7 days after they were created, and unsent rows are kept. `task events:replay` re-publishes the sent ones, and consumer deduplication makes duplicates safe. See [Replay](events.md#replay)
