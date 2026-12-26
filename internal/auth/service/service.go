@@ -276,14 +276,23 @@ func (s *Service) Logout(ctx context.Context, p authn.Principal, refreshToken st
 	if err := s.store.RevokeFamily(ctx, p.SessionID, now); err != nil {
 		return internal("revoke session", err)
 	}
+	var other string
 	if refreshToken != "" {
-		if err := s.revokeOwnFamily(ctx, p, refreshToken, now); err != nil {
+		var err error
+		if other, err = s.revokeOwnFamily(ctx, p, refreshToken, now); err != nil {
 			return err
 		}
 	}
 	// Last, so that the access token still works for a retry until all is done.
-	// The session goes first: if it fails, nothing is revoked in Valkey.
-	err := s.revoker.RevokeSessions(ctx, []string{p.SessionID}, s.signer.MaxAge())
+	// The other session goes first, then the current one, each in its own call:
+	// a failure never leaves the current one revoked with the other one not.
+	var err error
+	if other != "" {
+		err = s.revoker.RevokeSessions(ctx, []string{other}, s.signer.MaxAge())
+	}
+	if err == nil {
+		err = s.revoker.RevokeSessions(ctx, []string{p.SessionID}, s.signer.MaxAge())
+	}
 	if err == nil {
 		err = s.revoker.Revoke(ctx, p.JTI, p.ExpiresAt)
 	}
@@ -295,23 +304,25 @@ func (s *Service) Logout(ctx context.Context, p authn.Principal, refreshToken st
 	return nil
 }
 
-// revokeOwnFamily revokes the family of refreshToken if it is a live token of
-// the user of p, and ignores it otherwise.
-func (s *Service) revokeOwnFamily(ctx context.Context, p authn.Principal, refreshToken string, now time.Time) error {
+// revokeOwnFamily revokes the family of refreshToken if it is an unexpired token
+// of the user of p, of another session than p's, and returns its ID. The ID is
+// returned for an already revoked family too, so that a retry of a logout still
+// revokes its access tokens. Any other token is ignored and returns "".
+func (s *Service) revokeOwnFamily(ctx context.Context, p authn.Principal, refreshToken string, now time.Time) (string, error) {
 	rec, err := s.store.RefreshTokenByHash(ctx, hashToken(refreshToken))
 	if errors.Is(err, model.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return internal("look up refresh token", err)
+		return "", internal("look up refresh token", err)
 	}
-	if rec.UserID != p.UserID || rec.FamilyID == p.SessionID || rec.RevokedAt != nil || !now.Before(rec.ExpiresAt) {
-		return nil
+	if rec.UserID != p.UserID || rec.FamilyID == p.SessionID || !now.Before(rec.ExpiresAt) {
+		return "", nil
 	}
 	if err := s.store.RevokeFamily(ctx, rec.FamilyID, now); err != nil {
-		return internal("revoke session of refresh token", err)
+		return "", internal("revoke session of refresh token", err)
 	}
-	return nil
+	return rec.FamilyID, nil
 }
 
 // Me implements model.Service.

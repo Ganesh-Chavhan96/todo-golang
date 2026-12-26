@@ -70,9 +70,9 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Revokes the family of the refresh token and the access tokens of the current session.
-         *     An unknown, expired or already revoked refresh token, or one that belongs to another user,
-         *     is ignored and still returns 204.
+         * @description Revokes the current session and the family of the refresh token, with the access tokens of both.
+         *     An unknown or expired refresh token, or one that belongs to another user, is ignored and
+         *     still returns 204.
          */
         post: operations["logout"];
         delete?: never;

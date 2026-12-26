@@ -361,6 +361,15 @@ func TestLogoutAndReuseRevokeTheSession(t *testing.T) {
 		t.Errorf("another service, after logout = %d, want 401", got)
 	}
 
+	// The refresh token in the body belongs to another session than the access token.
+	_, access, _, _ = rotated()
+	_, otherAccess, otherRefresh, _ := rotated()
+	in.call(t, http.MethodPost, "/api/v1/auth/logout", access,
+		map[string]string{"refresh_token": otherRefresh}, http.StatusNoContent)
+	if got := status200(t, elsewhere, otherAccess); got != http.StatusUnauthorized {
+		t.Errorf("another service, other session after logout = %d, want 401", got)
+	}
+
 	earlier, access, _, replaced := rotated()
 	in.call(t, http.MethodPost, "/api/v1/auth/refresh", "",
 		map[string]string{"refresh_token": replaced}, http.StatusUnauthorized)

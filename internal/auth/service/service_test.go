@@ -329,7 +329,7 @@ func TestLogout(t *testing.T) {
 	f.register(t, "ann@example.com", "ann")
 	f.register(t, "bob@example.com", "bob")
 	mine, p := f.login(t, "ann")
-	second, _ := f.login(t, "ann")
+	second, sp := f.login(t, "ann")
 	third, _ := f.login(t, "ann")
 	foreign, _ := f.login(t, "bob")
 
@@ -342,7 +342,7 @@ func TestLogout(t *testing.T) {
 	if !reflect.DeepEqual(f.revoker.jtis, []string{p.JTI}) {
 		t.Errorf("revoked jtis = %v", f.revoker.jtis)
 	}
-	if !reflect.DeepEqual(f.revoker.sessions, []string{p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
+	if !reflect.DeepEqual(f.revoker.sessions, []string{sp.SessionID, p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
 		t.Errorf("revoked sessions = %v for %v", f.revoker.sessions, f.revoker.ttl)
 	}
 
@@ -381,6 +381,27 @@ func TestLogout(t *testing.T) {
 		if len(f.revoker.jtis) != 0 {
 			t.Errorf("%s: the access token was revoked, so a retry would be refused", method)
 		}
+	}
+}
+
+func TestLogoutRetryRevokesOtherSession(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, p := f.login(t, "ann")
+	other, op := f.login(t, "ann")
+
+	f.revoker.err = errDB
+	wantCode(t, f.svc.Logout(t.Context(), p, other.RefreshToken), apperr.CodeUnavailable)
+	if !f.revoked(other.RefreshToken) {
+		t.Fatal("want the family of the token revoked in the store")
+	}
+	f.revoker.err = nil
+
+	if err := f.svc.Logout(t.Context(), p, other.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.revoker.sessions, []string{op.SessionID, p.SessionID}) {
+		t.Errorf("revoked sessions = %v", f.revoker.sessions)
 	}
 }
 

@@ -131,12 +131,12 @@ type Service interface {
 	// Store.RotateRefreshToken), and reuse also revokes the access tokens of
 	// that family, only logging a failure to do so.
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
-	// Logout revokes the family of refreshToken, the session of p with its
-	// access tokens, and the access token of p. An
-	// unknown, expired or revoked refresh token, or one of another user, is
-	// ignored, and the access token is still revoked. If the Valkey revocation
-	// write fails it returns unavailable, and Logout is safe to retry. A SQLite
-	// failure is internal.
+	// Logout revokes the session of p and the family of refreshToken, each with
+	// its access tokens, and the access token of p. An unknown or expired
+	// refresh token, or one of another user, is ignored, and the access token is
+	// still revoked. An already revoked one still has the access tokens of its
+	// family revoked. If the Valkey revocation write fails it returns
+	// unavailable, and Logout is safe to retry. A SQLite failure is internal.
 	Logout(ctx context.Context, p authn.Principal, refreshToken string) error
 	// Me returns the signed-in user.
 	Me(ctx context.Context, userID string) (User, error)
