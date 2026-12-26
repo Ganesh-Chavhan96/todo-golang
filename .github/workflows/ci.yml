@@ -18,6 +18,7 @@ permissions:
 jobs:
   detect:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       go: ${{ steps.find.outputs.go }}
       proto: ${{ steps.find.outputs.proto }}
@@ -25,9 +26,12 @@ jobs:
       web: ${{ steps.find.outputs.web }}
       docker: ${{ steps.find.outputs.docker }}
       dockerfiles: ${{ steps.find.outputs.dockerfiles }}
+      schema: ${{ steps.find.outputs.schema }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # HEAD^1 of a pull request is its base, for the list of changed files.
+          fetch-depth: 2
           persist-credentials: false
       - name: Find the inputs for each job
         id: find
@@ -64,9 +68,21 @@ jobs:
             report docker true "Dockerfile"
           fi
 
+          # Schema validation runs on main, and on pull requests that change
+          # its inputs. A failed diff also runs it.
+          schema=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet HEAD^1 HEAD -- specs docs/design/schema \
+              ':(glob)internal/*/store/migrations/**' .github/workflows; then
+            schema=false
+            echo "::notice title=schema job skipped::No specs, DBML or migrations changed."
+          fi
+          echo "schema=$schema" >> "$GITHUB_OUTPUT"
+
   pr-title:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
@@ -78,6 +94,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       valkey:
         image: valkey/valkey:9.2.2
@@ -117,7 +134,7 @@ jobs:
       - run: go vet -tags integration ./...
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.16
+          version: v2.16.0
           args: --build-tags=integration
       # Build tags: unit tests have none, integration tests use "integration".
       # Tests tagged "e2e" (godog) do not run here; they run only in a later
@@ -127,7 +144,7 @@ jobs:
         env:
           CGO_ENABLED: "1"
       - name: Integration tests
-        run: go test -race -count=1 -tags integration ./...
+        run: go test -race -count=1 -tags integration -coverprofile=coverage.out ./...
         env:
           CGO_ENABLED: "1"
           VALKEY_ADDR: localhost:6379
@@ -135,11 +152,85 @@ jobs:
           AWS_REGION: us-east-1
           AWS_ACCESS_KEY_ID: x
           AWS_SECRET_ACCESS_KEY: x
+      # Integration tests include the unit tests, so their profile covers both.
+      - name: Coverage summary
+        run: |
+          {
+            echo "## Go test coverage"
+            echo
+            echo "Unit and integration tests, without the generated code in internal/gen."
+            echo
+            echo "| Package | Statements covered |"
+            echo "| --- | --- |"
+            awk -v module="$(go list -m)/" '
+              NR > 1 && index($1, module "internal/gen/") != 1 {
+                pkg = $1
+                sub(/:.*/, "", pkg)
+                sub(/\/[^\/]*$/, "", pkg)
+                sub(module, "", pkg)
+                all[pkg] += $2
+                total += $2
+                if ($3 > 0) { hit[pkg] += $2; covered += $2 }
+              }
+              END {
+                for (pkg in all) printf "| %s | %.1f%% |\n", pkg, 100 * hit[pkg] / all[pkg] | "sort"
+                close("sort")
+                if (total) printf "| **Total** | **%.1f%%** |\n", 100 * covered / total
+              }
+            ' coverage.out
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  govulncheck:
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags integration,e2e ./...
+
+  # Scans the history of the checked out commit, not only the latest files.
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the history for secrets
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git --redact --no-banner --verbose --log-opts=HEAD /repo
+
+  schema:
+    needs: detect
+    if: needs.detect.outputs.schema == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image fixes the SQLite version, which the query plans depend on.
+      - name: Validate the schema
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e \
+            python -B specs/004-schema/validate.py
 
   proto:
     needs: detect
     if: needs.detect.outputs.proto == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -208,14 +299,20 @@ jobs:
     needs: detect
     if: needs.detect.outputs.openapi == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
-      - run: npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
+          node-version: 26.13.1
+      # There is no lockfile for npx, so the version is the cache key.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: npx-redocly-${{ runner.os }}-2.98.0
+      - run: npx --yes @redocly/cli@2.98.0 lint api/openapi/*.yaml
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -239,6 +336,7 @@ jobs:
     needs: detect
     if: needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: web
@@ -248,7 +346,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: 26.13.1
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
@@ -268,10 +366,27 @@ jobs:
             exit 1
           fi
 
+  web-audit:
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.13.1
+      # Reads the lockfile only, so nothing is installed.
+      - run: npm audit --audit-level=high
+        working-directory: web
+
   docker:
     needs: detect
     if: needs.detect.outputs.docker == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -286,6 +401,14 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: false
+          load: true
+          tags: ci-scan:latest
+      # Fails on HIGH and CRITICAL vulnerabilities that have a fix.
+      - name: Scan the image
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln --exit-code 1 --no-progress ci-scan:latest
 
   e2e:
     needs: detect
@@ -304,22 +427,40 @@ jobs:
       - run: go vet -tags e2e ./test/e2e
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: v2.16
+          version: v2.16.0
           args: --build-tags=e2e ./test/e2e/...
       - run: go run ./cmd/devsecrets
       - name: Start the stack
         run: docker compose -f deploy/compose/compose.yaml up -d --wait
       - name: End-to-end tests
-        run: go run github.com/go-task/task/v3/cmd/task@v3.55.0 test:e2e
+        # bash sets pipefail, so tee keeps the exit code of the tests.
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          go run github.com/go-task/task/v3/cmd/task@v3.55.0 test:e2e 2>&1 | tee e2e-logs/tests.log
       - name: Show the logs
         if: failure()
-        run: docker compose -f deploy/compose/compose.yaml logs --no-color
+        shell: bash
+        run: |
+          mkdir -p e2e-logs
+          docker compose -f deploy/compose/compose.yaml logs --no-color | tee e2e-logs/compose.log
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-logs-${{ github.run_attempt }}
+          path: e2e-logs/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Stop the stack
         if: always()
         run: docker compose -f deploy/compose/compose.yaml down -v
 
   k8s:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KUBERNETES_VERSION: 1.35.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,9 +471,15 @@ jobs:
           for file in elasticmq.conf otel-collector.yaml prometheus.yml; do
             diff -u "deploy/compose/$file" "deploy/k8s/base/config/$file"
           done
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .kubeconform-cache
+          key: kubeconform-schemas-${{ env.KUBERNETES_VERSION }}-${{ hashFiles('deploy/k8s/**') }}
+          restore-keys: kubeconform-schemas-${{ env.KUBERNETES_VERSION }}-
       # IngressRoute and Middleware are Traefik resources, without a schema here.
       - name: Render and validate the manifests
         run: |
           kubectl kustomize deploy/k8s/overlays/k3d > rendered.yaml
-          docker run -i --rm ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c \
-            -strict -summary -kubernetes-version 1.35.5 -skip IngressRoute,Middleware < rendered.yaml
+          mkdir -p .kubeconform-cache
+          docker run -i --rm -v "$GITHUB_WORKSPACE/.kubeconform-cache:/cache" ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c \
+            -strict -summary -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -skip IngressRoute,Middleware < rendered.yaml

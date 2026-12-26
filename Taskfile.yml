@@ -107,7 +107,7 @@ tasks:
   openapi:lint:
     desc: Lint the OpenAPI specs
     cmds:
-      - npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
+      - npx --yes @redocly/cli@2.98.0 lint api/openapi/*.yaml
 
   load:smoke:
     desc: Run the k6 smoke test against Compose (needs "task up")
