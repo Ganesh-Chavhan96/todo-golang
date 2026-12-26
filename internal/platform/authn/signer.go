@@ -83,6 +83,10 @@ func NewSigner(priv ed25519.PrivateKey, opts SignerOptions) (*Signer, error) {
 	return &Signer{priv: priv, kid: Thumbprint(pub), ttl: opts.TTL, now: opts.Now}, nil
 }
 
+// MaxAge is how long after Sign a Verifier may still accept a token: the TTL
+// and the leeway.
+func (s *Signer) MaxAge() time.Duration { return s.ttl + leeway }
+
 // Sign returns a new access token for the session of a user, with a new UUIDv7
 // as its ID.
 func (s *Signer) Sign(userID, sessionID string) (SignedToken, error) {

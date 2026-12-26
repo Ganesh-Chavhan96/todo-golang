@@ -52,7 +52,7 @@ func Middleware(v *Verifier, revocations Revocations, writeErr func(http.Respons
 				unauthorized(err)
 				return
 			}
-			revoked, err := revocations.IsRevoked(r.Context(), p.JTI)
+			revoked, err := isRevoked(r.Context(), revocations, p)
 			if err != nil {
 				// The client went away, so the check didn't fail.
 				if ctxErr := r.Context().Err(); errors.Is(ctxErr, context.Canceled) {
@@ -72,4 +72,12 @@ func Middleware(v *Verifier, revocations Revocations, writeErr func(http.Respons
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 		})
 	}
+}
+
+// isRevoked checks the token of p, and its session if revocations can.
+func isRevoked(ctx context.Context, revocations Revocations, p Principal) (bool, error) {
+	if sessions, ok := revocations.(SessionRevocations); ok {
+		return sessions.IsTokenRevoked(ctx, p.JTI, p.SessionID)
+	}
+	return revocations.IsRevoked(ctx, p.JTI)
 }

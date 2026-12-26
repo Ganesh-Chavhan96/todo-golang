@@ -48,6 +48,8 @@ type Auth struct {
 	RefreshTokenTTL   time.Duration
 	LoginAcctPerMin   int
 	LoginIPPerMin     int
+	RegisterIPPerMin  int
+	RefreshIPPerMin   int
 }
 
 // Todo is the configuration of the todo service.
@@ -83,6 +85,8 @@ func LoadAuth(lookup LookupFunc) (Auth, error) {
 		RefreshTokenTTL:   l.tokenTTL("REFRESH_TOKEN_TTL", 7*24*time.Hour),
 		LoginAcctPerMin:   l.positiveInt("RL_LOGIN_ACCT_PER_MIN", 5),
 		LoginIPPerMin:     l.positiveInt("RL_LOGIN_IP_PER_MIN", 20),
+		RegisterIPPerMin:  l.positiveInt("RL_REGISTER_IP_PER_MIN", 10),
+		RefreshIPPerMin:   l.positiveInt("RL_REFRESH_IP_PER_MIN", 60),
 	}
 	if cfg.AccessTokenTTL >= cfg.RefreshTokenTTL {
 		l.fail("ACCESS_TOKEN_TTL", "%s is not less than REFRESH_TOKEN_TTL (%s)", cfg.AccessTokenTTL, cfg.RefreshTokenTTL)

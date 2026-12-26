@@ -176,6 +176,15 @@ func build(cfg config.Auth, logger *slog.Logger, telemetry *otel.Telemetry, db *
 		return nil, nil, err
 	}
 
+	registerLimiter, err := limiter("register")
+	if err != nil {
+		return nil, nil, err
+	}
+	refreshLimiter, err := limiter("refresh")
+	if err != nil {
+		return nil, nil, err
+	}
+
 	svc, err := service.New(service.Deps{
 		Store:           store.New(db),
 		Signer:          signer,
@@ -198,6 +207,11 @@ func build(cfg config.Auth, logger *slog.Logger, telemetry *otel.Telemetry, db *
 		RPS:         cfg.APIUserRPS,
 		Burst:       cfg.APIUserBurst,
 		Logger:      logger,
+
+		RegisterLimiter:  registerLimiter,
+		RefreshLimiter:   refreshLimiter,
+		RegisterIPPerMin: cfg.RegisterIPPerMin,
+		RefreshIPPerMin:  cfg.RefreshIPPerMin,
 	})
 	if err != nil {
 		return nil, nil, err

@@ -49,7 +49,7 @@ func PerUser(l Allower, rps, burst int, writeErr func(http.ResponseWriter, *http
 // FailOpenHook returns a function for OnFailOpen that logs a warning and counts
 // ratelimit_fail_open_total with the label limiter, such as "api" or "login".
 // Give each such name its own Limiter. A nil meter counts nothing, and a nil
-// logger means slog.Default(). The address in a LoginIPKey is masked in the log.
+// logger means slog.Default(). The address in a per-IP key is masked in the log.
 func FailOpenHook(meter metric.Meter, logger *slog.Logger, limiter string) (func(ctx context.Context, key string, err error), error) {
 	if meter == nil {
 		meter = metricnoop.NewMeterProvider().Meter("")
@@ -67,12 +67,19 @@ func FailOpenHook(meter metric.Meter, logger *slog.Logger, limiter string) (func
 
 	return func(ctx context.Context, key string, err error) {
 		failures.Add(ctx, 1, labels)
-		bucket := key
-		if ip, ok := strings.CutPrefix(key, LoginIPKey("")); ok {
-			bucket = LoginIPKey(log.MaskIP(ip))
-		}
+		bucket := maskBucket(key)
 		// The logger redacts attributes with "key" in their name.
 		log.FromContext(ctx, logger).Warn("rate limiter failed open",
 			"limiter", limiter, "bucket", bucket, "error", err.Error())
 	}, nil
+}
+
+// maskBucket returns key with the address of a per-IP key masked.
+func maskBucket(key string) string {
+	for _, ipKey := range []func(string) string{LoginIPKey, RegisterIPKey, RefreshIPKey} {
+		if ip, ok := strings.CutPrefix(key, ipKey("")); ok {
+			return ipKey(log.MaskIP(ip))
+		}
+	}
+	return key
 }
