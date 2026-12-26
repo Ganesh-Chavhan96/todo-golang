@@ -1,0 +1,8 @@
+# X-Forwarded-For is believed from the pod network only, which is where Traefik
+# runs. Its address changes with each restart, so it can't be named. The
+# NetworkPolicies keep every other pod away from the API, except Prometheus.
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: TRUSTED_PROXIES
+    value: 10.42.0.0/16

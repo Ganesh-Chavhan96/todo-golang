@@ -1,0 +1,31 @@
+# Everything that doesn't depend on the cluster. The ingress and TRUSTED_PROXIES
+# are in the overlays.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: todo
+
+resources:
+  - namespace.yaml
+  - auth.yaml
+  - todo.yaml
+  - web.yaml
+  - valkey.yaml
+  - elasticmq.yaml
+  - otel-collector.yaml
+  - zipkin.yaml
+  - prometheus.yaml
+  - networkpolicy.yaml
+
+# Copies of the files in deploy/compose, which are the source. CI fails if they
+# differ. The hash in each name restarts the pod when the file changes.
+configMapGenerator:
+  - name: elasticmq-config
+    files:
+      - config/elasticmq.conf
+  - name: otel-collector-config
+    files:
+      - config.yaml=config/otel-collector.yaml
+  - name: prometheus-config
+    files:
+      - config/prometheus.yml

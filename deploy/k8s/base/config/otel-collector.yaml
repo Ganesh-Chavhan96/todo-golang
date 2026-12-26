@@ -1,0 +1,24 @@
+# The collector handles traces only. Prometheus scrapes metrics from the
+# services directly.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+exporters:
+  zipkin:
+    endpoint: http://zipkin:9411/api/v2/spans
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [zipkin]

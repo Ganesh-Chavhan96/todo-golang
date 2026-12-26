@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: todo
+
+resources:
+  - ../../base
+  - ingress.yaml
+  - networkpolicy.yaml
+
+# Grafana comes with S10: uncomment when the component has resources.
+# components:
+#   - ../../components/grafana
+
+patches:
+  - path: trusted-proxies.yaml
+    target:
+      kind: Deployment
+      name: auth
+  - path: trusted-proxies.yaml
+    target:
+      kind: Deployment
+      name: todo
