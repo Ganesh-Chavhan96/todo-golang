@@ -244,6 +244,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (model.Token
 	switch {
 	case errors.Is(err, model.ErrTokenReuse):
 		log.FromContext(ctx, s.logger).Warn("refresh token reused, its session is revoked")
+		s.revokeReusedSession(ctx, refreshToken)
 		return model.Tokens{}, apperr.Unauthenticated(badRefresh)
 	case errors.Is(err, model.ErrTokenInvalid):
 		return model.Tokens{}, apperr.Unauthenticated(badRefresh)
@@ -251,6 +252,22 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (model.Token
 		return model.Tokens{}, internal("rotate refresh token", err)
 	}
 	return s.tokens(stored.UserID, stored.FamilyID, raw)
+}
+
+// revokeReusedSession rejects the access tokens of the family of a reused
+// refresh token. It fails open: the request is refused either way and the
+// family is already revoked in the store, so a failure is only logged, and the
+// access tokens of the session then live until they expire.
+func (s *Service) revokeReusedSession(ctx context.Context, refreshToken string) {
+	// A client that hangs up must not stop the revocation.
+	ctx = context.WithoutCancel(ctx)
+	rec, err := s.store.RefreshTokenByHash(ctx, hashToken(refreshToken))
+	if err == nil {
+		err = s.revoker.RevokeSessions(ctx, []string{rec.FamilyID}, s.signer.MaxAge())
+	}
+	if err != nil {
+		log.FromContext(ctx, s.logger).Error("revoke access tokens of a reused session", "error", err.Error())
+	}
 }
 
 // Logout implements model.Service.
@@ -265,7 +282,12 @@ func (s *Service) Logout(ctx context.Context, p authn.Principal, refreshToken st
 		}
 	}
 	// Last, so that the access token still works for a retry until all is done.
-	if err := s.revoker.Revoke(ctx, p.JTI, p.ExpiresAt); err != nil {
+	// The session goes first: if it fails, nothing is revoked in Valkey.
+	err := s.revoker.RevokeSessions(ctx, []string{p.SessionID}, s.signer.MaxAge())
+	if err == nil {
+		err = s.revoker.Revoke(ctx, p.JTI, p.ExpiresAt)
+	}
+	if err != nil {
 		e := apperr.Unavailable("try again later")
 		e.Err = err
 		return e

@@ -342,6 +342,9 @@ func TestLogout(t *testing.T) {
 	if !reflect.DeepEqual(f.revoker.jtis, []string{p.JTI}) {
 		t.Errorf("revoked jtis = %v", f.revoker.jtis)
 	}
+	if !reflect.DeepEqual(f.revoker.sessions, []string{p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
+		t.Errorf("revoked sessions = %v for %v", f.revoker.sessions, f.revoker.ttl)
+	}
 
 	for _, token := range []string{foreign.RefreshToken, "unknown", ""} {
 		if err := f.svc.Logout(t.Context(), p, token); err != nil {
@@ -377,6 +380,38 @@ func TestLogout(t *testing.T) {
 		delete(f.store.fail, method)
 		if len(f.revoker.jtis) != 0 {
 			t.Errorf("%s: the access token was revoked, so a retry would be refused", method)
+		}
+	}
+}
+
+func TestRefreshReuseRevokesSession(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	old, p := f.login(t, "ann")
+	if _, err := f.svc.Refresh(t.Context(), old.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.revoker.sessions) != 0 {
+		t.Fatalf("a rotation revoked %v", f.revoker.sessions)
+	}
+
+	_, err := f.svc.Refresh(t.Context(), old.RefreshToken)
+	wantCode(t, err, apperr.CodeUnauthenticated)
+	if !reflect.DeepEqual(f.revoker.sessions, []string{p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
+		t.Errorf("revoked sessions = %v for %v", f.revoker.sessions, f.revoker.ttl)
+	}
+
+	// A failure is logged, and the answer stays 401.
+	for _, fail := range []func(){
+		func() { f.revoker.err = errDB },
+		func() { f.revoker.err, f.store.fail["RefreshTokenByHash"] = nil, errDB },
+	} {
+		fail()
+		f.logs.Reset()
+		_, err = f.svc.Refresh(t.Context(), old.RefreshToken)
+		wantCode(t, err, apperr.CodeUnauthenticated)
+		if !strings.Contains(f.logs.String(), "level=ERROR") {
+			t.Errorf("logs = %s", f.logs)
 		}
 	}
 }

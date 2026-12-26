@@ -110,6 +110,7 @@ type Store interface {
 //	Wrong current password in ChangePassword          validation_failed (400) on current_password
 //	Failed Valkey revocation write in Logout          unavailable (503), a SQLite failure is internal
 //	or ChangePassword
+//	Failed Valkey revocation write after reuse        unauthenticated (401), only logged
 //	No argon2 slot before the deadline of ctx         unavailable (503)
 //
 // The details of a conflict are one apperr.Detail, whose Field is "email" or
@@ -127,9 +128,11 @@ type Service interface {
 	// Refresh rotates the refresh token and returns a new pair. An unknown,
 	// expired, revoked or replaced token is unauthenticated. A revoked or
 	// replaced one, even if also expired, first revokes its whole family (see
-	// Store.RotateRefreshToken).
+	// Store.RotateRefreshToken), and reuse also revokes the access tokens of
+	// that family, only logging a failure to do so.
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
-	// Logout revokes the family of refreshToken and the access token of p. An
+	// Logout revokes the family of refreshToken, the session of p with its
+	// access tokens, and the access token of p. An
 	// unknown, expired or revoked refresh token, or one of another user, is
 	// ignored, and the access token is still revoked. If the Valkey revocation
 	// write fails it returns unavailable, and Logout is safe to retry. A SQLite

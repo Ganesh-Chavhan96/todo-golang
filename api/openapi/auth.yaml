@@ -174,7 +174,7 @@ paths:
       summary: Rotate the refresh token
       description: |
         Returns a new token pair and invalidates the presented refresh token.
-        Presenting an already used refresh token revokes its whole token family.
+        Presenting an already used refresh token revokes its whole token family and its access tokens.
       security: []
       requestBody:
         required: true
@@ -223,7 +223,7 @@ paths:
       operationId: logout
       summary: Sign out
       description: |
-        Revokes the family of the refresh token and the access token used for this request.
+        Revokes the family of the refresh token and the access tokens of the current session.
         An unknown, expired or already revoked refresh token, or one that belongs to another user,
         is ignored and still returns 204.
       requestBody:

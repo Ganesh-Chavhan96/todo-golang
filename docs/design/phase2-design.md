@@ -32,8 +32,8 @@ Tokens:
 | Access token | Ed25519 (EdDSA) JWT with a 15-minute TTL (`ACCESS_TOKEN_TTL`) |
 | Access token claims | `iss=todo-golang-auth`, `aud=todo-golang`, `sub` (user ID), `sid` (`family_id`), `jti`, `iat` and `exp` |
 | Key ID | `kid` is the RFC 7638 JWK thumbprint (base64url SHA-256) of the public key |
-| Refresh token | Lasts 7 days (`REFRESH_TOKEN_TTL`) and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
-| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL of the token's remaining life plus the 30 s leeway, and at least 1 s |
+| Refresh token | Lasts 7 days (`REFRESH_TOKEN_TTL`) and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family and, with the same key and TTL as a logout, its access tokens. If Valkey can't be written then, the answer is still 401, the failure is logged, and the access tokens live until they expire |
+| Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL of the token's remaining life plus the 30 s leeway, and at least 1 s. It also puts the session in the list, as key `revoked:sid:{sid}` with a TTL of the access token lifetime plus the 30 s leeway, which rejects the earlier access tokens of the session. If Valkey can't be written, the answer is 503 |
 | Password change | Revokes all other refresh token families of the user; the current session is kept. Their access tokens are rejected at once: each family that got a token within the last access token lifetime is put in the Valkey revocation list as `revoked:sid:{sid}`, with a TTL of the lifetime plus the 30 s leeway. If Valkey can't be written, the password is unchanged and the answer is 503 |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
 | JWT library | `github.com/golang-jwt/jwt/v5` v5.4.0 |
@@ -267,6 +267,8 @@ What happens when Valkey can't be used:
 | Feature | Policy |
 |---|---|
 | Revocation checks | Fail closed (503) |
+| Revocation writes on logout and password change | Fail closed (503) |
+| Revocation write on refresh token reuse | Fail open: still 401, with an error log. The family stays revoked in `auth.db` |
 | Rate limits | Fail open, with a warning log and a metric |
 | Board cache | Bypassed |
 
@@ -340,6 +342,7 @@ Delivery:
 | Task runner | Taskfile (go-task v3) |
 | Can collaborators view the trash? | Yes, but they can't restore or permanently delete |
 | What does a password change revoke? | See [Auth service](#auth-service) |
+| How do load tests get past the rate limits? | They raise them through env: `RL_LOGIN_ACCT_PER_MIN`, `RL_LOGIN_IP_PER_MIN`, `RL_REGISTER_IP_PER_MIN`, `RL_REFRESH_IP_PER_MIN`, `RL_API_USER_RPS` and `RL_API_USER_BURST` |
 | What happens to the todos of a removed or departed member? | Their todos in that project, including trashed ones, are unassigned, with one `TodoAssigned` each, and the version is bumped |
 | What happens to pending invitations when a project is trashed? | They're cancelled, with one `InviteCancelled` each. Restoring the project doesn't revive them |
 | What bumps a todo's version? | A move does; neighbor renumbering and subtask changes don't. A move takes no version, and `PATCH` can't change the status |

@@ -50,7 +50,7 @@ export interface paths {
         /**
          * Rotate the refresh token
          * @description Returns a new token pair and invalidates the presented refresh token.
-         *     Presenting an already used refresh token revokes its whole token family.
+         *     Presenting an already used refresh token revokes its whole token family and its access tokens.
          */
         post: operations["refreshTokens"];
         delete?: never;
@@ -70,7 +70,7 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Revokes the family of the refresh token and the access token used for this request.
+         * @description Revokes the family of the refresh token and the access tokens of the current session.
          *     An unknown, expired or already revoked refresh token, or one that belongs to another user,
          *     is ignored and still returns 204.
          */

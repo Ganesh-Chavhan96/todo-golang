@@ -236,6 +236,10 @@ func TestService(t *testing.T) {
 	in.call(t, http.MethodPost, "/api/v1/auth/refresh", "",
 		map[string]string{"refresh_token": refresh}, http.StatusUnauthorized)
 
+	// The reuse ended that session, so sign in again.
+	in.call(t, http.MethodGet, "/api/v1/auth/me", field(t, next, "access_token"), nil, http.StatusUnauthorized)
+	_, next = in.call(t, http.MethodPost, "/api/v1/auth/login", "", login, http.StatusOK)
+
 	access = field(t, next, "access_token")
 	in.call(t, http.MethodPost, "/api/v1/auth/logout", access,
 		map[string]string{"refresh_token": field(t, next, "refresh_token")}, http.StatusNoContent)
@@ -329,6 +333,41 @@ func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
 	}
 	if got := status200(t, elsewhere, current); got != http.StatusOK {
 		t.Errorf("another service, current session = %d, want 200", got)
+	}
+}
+
+func TestLogoutAndReuseRevokeTheSession(t *testing.T) {
+	in := start(t, valkeyAddr())
+	elsewhere := in.protectedBy(t)
+	login := in.register(t)
+	// rotated returns an earlier access token of a new session, and the current
+	// one with its refresh token, and the replaced refresh token.
+	rotated := func() (earlier, access, refresh, replaced string) {
+		_, first := in.call(t, http.MethodPost, "/api/v1/auth/login", "", login, http.StatusOK)
+		replaced = field(t, first, "refresh_token")
+		_, next := in.call(t, http.MethodPost, "/api/v1/auth/refresh", "",
+			map[string]string{"refresh_token": replaced}, http.StatusOK)
+		earlier = field(t, first, "access_token")
+		if got := status200(t, elsewhere, earlier); got != http.StatusOK {
+			t.Fatalf("a new session = %d", got)
+		}
+		return earlier, field(t, next, "access_token"), field(t, next, "refresh_token"), replaced
+	}
+
+	earlier, access, refresh, _ := rotated()
+	in.call(t, http.MethodPost, "/api/v1/auth/logout", access,
+		map[string]string{"refresh_token": refresh}, http.StatusNoContent)
+	if got := status200(t, elsewhere, earlier); got != http.StatusUnauthorized {
+		t.Errorf("another service, after logout = %d, want 401", got)
+	}
+
+	earlier, access, _, replaced := rotated()
+	in.call(t, http.MethodPost, "/api/v1/auth/refresh", "",
+		map[string]string{"refresh_token": replaced}, http.StatusUnauthorized)
+	for _, token := range []string{earlier, access} {
+		if got := status200(t, elsewhere, token); got != http.StatusUnauthorized {
+			t.Errorf("another service, after reuse = %d, want 401", got)
+		}
 	}
 }
 
