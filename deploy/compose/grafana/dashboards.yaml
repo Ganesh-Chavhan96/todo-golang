@@ -1,0 +1,8 @@
+# Loads the dashboards of this directory into Grafana, for Compose and k3d.
+apiVersion: 1
+providers:
+  - name: todo-golang
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

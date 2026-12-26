@@ -8,9 +8,8 @@ resources:
   - ingress.yaml
   - networkpolicy.yaml
 
-# Grafana comes with S10: uncomment when the component has resources.
-# components:
-#   - ../../components/grafana
+components:
+  - ../../components/grafana
 
 patches:
   - path: trusted-proxies.yaml

@@ -25,6 +25,7 @@ All ports are published on `127.0.0.1` only. Port `9091` (gRPC) is never publish
 | 9324 | ElasticMQ |
 | 9411 | Zipkin |
 | 9090 | Prometheus |
+| 3000 | Grafana |
 
 The OTel Collector accepts OTLP on `otel-collector:4317` (gRPC) and `:4318` (HTTP) inside the Compose network.
 
