@@ -1,5 +1,6 @@
 // Package store is the SQLite implementation of model.Store, model.TodoStore,
-// model.SubtaskStore and model.TrashStore.
+// model.SubtaskStore, model.TrashStore, model.OutboxStore,
+// model.ActivityProjection and model.ActivityStore.
 package store
 
 import (
@@ -17,7 +18,8 @@ import (
 var _ model.Store = (*Store)(nil)
 
 // Store persists projects, members, invitations, todos and subtasks in todo.db,
-// and serves the trash.
+// and serves the trash. It is also the OutboxStore of the relay, the
+// ActivityProjection of the consumer and the ActivityStore of the feed.
 type Store struct {
 	db *sqlitex.DB
 }

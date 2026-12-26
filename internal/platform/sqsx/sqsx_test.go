@@ -455,3 +455,24 @@ func TestErrorsOmitCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestDepth(t *testing.T) {
+	s := &stub{responses: map[string]string{"GetQueueAttributes": `{"Attributes":{` +
+		`"ApproximateNumberOfMessages":"3","ApproximateNumberOfMessagesNotVisible":"2"}}`}}
+	server := httptest.NewServer(s)
+	defer server.Close()
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "x")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "x")
+	c, err := New(t.Context(), Options{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := c.Depth(t.Context(), testQueue); err != nil || n != 5 {
+		t.Errorf("Depth = %d, %v, want 5", n, err)
+	}
+	s.responses["GetQueueAttributes"] = `{"Attributes":{}}`
+	if _, err := c.Depth(t.Context(), testQueue); err == nil {
+		t.Error("Depth without the attributes succeeded")
+	}
+}

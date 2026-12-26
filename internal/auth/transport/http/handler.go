@@ -29,7 +29,14 @@ type Options struct {
 	APILimiter  ratelimit.Allower // of the per-user API limit
 	RPS         int               // requests per second per user
 	Burst       int               // burst per user
-	Logger      *slog.Logger      // nil means slog.Default()
+
+	// The per-address limits of the two public writes, in requests per minute.
+	RegisterLimiter  ratelimit.Allower
+	RefreshLimiter   ratelimit.Allower
+	RegisterIPPerMin int
+	RefreshIPPerMin  int
+
+	Logger *slog.Logger // nil means slog.Default()
 }
 
 // NewHandler returns the handler of the auth REST API and of Swagger UI at
@@ -45,6 +52,11 @@ func NewHandler(eps endpoint.AuthEndpoints, opts Options) (http.Handler, error) 
 		return nil, errors.New("new auth handler: no API limiter")
 	case opts.RPS <= 0 || opts.Burst <= 0:
 		return nil, fmt.Errorf("new auth handler: RPS %d and burst %d must be positive", opts.RPS, opts.Burst)
+	case opts.RegisterLimiter == nil || opts.RefreshLimiter == nil:
+		return nil, errors.New("new auth handler: no register or refresh limiter")
+	case opts.RegisterIPPerMin <= 0 || opts.RefreshIPPerMin <= 0:
+		return nil, fmt.Errorf("new auth handler: %d registrations and %d refreshes per IP must be positive",
+			opts.RegisterIPPerMin, opts.RefreshIPPerMin)
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -65,10 +77,13 @@ func NewHandler(eps endpoint.AuthEndpoints, opts Options) (http.Handler, error) 
 	limit := ratelimit.PerUser(opts.APILimiter, opts.RPS, opts.Burst, httpx.WriteError)
 	protect := func(h http.Handler) http.Handler { return authenticate(limit(h)) }
 
+	register := perIP(opts.RegisterLimiter, ratelimit.RegisterIPKey, opts.RegisterIPPerMin)
+	refresh := perIP(opts.RefreshLimiter, ratelimit.RefreshIPKey, opts.RefreshIPPerMin)
+
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/auth/register", serve(eps.Register, decodeRegister, encodeRegister))
+	mux.Handle("POST /api/v1/auth/register", register(serve(eps.Register, decodeRegister, encodeRegister)))
 	mux.Handle("POST /api/v1/auth/login", serve(eps.Login, decodeLogin, encodeLogin))
-	mux.Handle("POST /api/v1/auth/refresh", serve(eps.Refresh, decodeRefresh, encodeRefresh))
+	mux.Handle("POST /api/v1/auth/refresh", refresh(serve(eps.Refresh, decodeRefresh, encodeRefresh)))
 	mux.Handle("GET /api/v1/auth/.well-known/jwks.json", serve(eps.JWKS, decodeJWKS, encodeJWKS))
 	mux.Handle("POST /api/v1/auth/logout", protect(serve(eps.Logout, decodeLogout, encodeNoContent)))
 	mux.Handle("GET /api/v1/auth/me", protect(serve(eps.Me, decodeMe, encodeMe)))

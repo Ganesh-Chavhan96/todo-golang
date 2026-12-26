@@ -42,7 +42,13 @@ type Store interface {
 	// hash of the user and UpdatedAt = now, and sets RevokedAt = now on every
 	// non-revoked token of the user whose FamilyID != keepFamily. It returns
 	// ErrNotFound if there is no such user.
-	SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepFamily string, now time.Time) error
+	//
+	// Before the commit it calls revoke with the families of the user, other
+	// than keepFamily, that got a token at or after issuedSince, revoked or not.
+	// It doesn't call it if there are none. If revoke fails, nothing is changed
+	// and the error matches the one of revoke.
+	SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepFamily string, now, issuedSince time.Time,
+		revoke func(ctx context.Context, familyIDs []string) error) error
 	// InsertRefreshToken stores the first token of a family. The caller sets ID,
 	// UserID, FamilyID, TokenHash, ExpiresAt and CreatedAt. RevokedAt and
 	// ReplacedBy are nil.
@@ -103,6 +109,8 @@ type Store interface {
 //	Rate limit exceeded                               rate_limited (429)
 //	Wrong current password in ChangePassword          validation_failed (400) on current_password
 //	Failed Valkey revocation write in Logout          unavailable (503), a SQLite failure is internal
+//	or ChangePassword
+//	Failed Valkey revocation write after reuse        unauthenticated (401), only logged
 //	No argon2 slot before the deadline of ctx         unavailable (503)
 //
 // The details of a conflict are one apperr.Detail, whose Field is "email" or
@@ -120,13 +128,15 @@ type Service interface {
 	// Refresh rotates the refresh token and returns a new pair. An unknown,
 	// expired, revoked or replaced token is unauthenticated. A revoked or
 	// replaced one, even if also expired, first revokes its whole family (see
-	// Store.RotateRefreshToken).
+	// Store.RotateRefreshToken), and reuse also revokes the access tokens of
+	// that family, only logging a failure to do so.
 	Refresh(ctx context.Context, refreshToken string) (Tokens, error)
-	// Logout revokes the family of refreshToken and the access token of p. An
-	// unknown, expired or revoked refresh token, or one of another user, is
-	// ignored, and the access token is still revoked. If the Valkey revocation
-	// write fails it returns unavailable, and Logout is safe to retry. A SQLite
-	// failure is internal.
+	// Logout revokes the session of p and the family of refreshToken, each with
+	// its access tokens, and the access token of p. An unknown or expired
+	// refresh token, or one of another user, is ignored, and the access token is
+	// still revoked. An already revoked one still has the access tokens of its
+	// family revoked. If the Valkey revocation write fails it returns
+	// unavailable, and Logout is safe to retry. A SQLite failure is internal.
 	Logout(ctx context.Context, p authn.Principal, refreshToken string) error
 	// Me returns the signed-in user.
 	Me(ctx context.Context, userID string) (User, error)
@@ -134,7 +144,9 @@ type Service interface {
 	// or username is a conflict.
 	UpdateMe(ctx context.Context, userID string, in UpdateProfileInput) (User, error)
 	// ChangePassword sets the password and revokes all of the user's other
-	// refresh token families, keeping the session of p.
+	// refresh token families and the access tokens of those sessions, keeping
+	// the session of p. If the Valkey revocation write fails it returns
+	// unavailable and the password is unchanged, so it is safe to retry.
 	ChangePassword(ctx context.Context, p authn.Principal, current, next string) error
 	// JWKS returns the public keys that verify access tokens.
 	JWKS() authn.JWKSet

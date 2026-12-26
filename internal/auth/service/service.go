@@ -34,6 +34,10 @@ const (
 	badRefresh   = "invalid or expired refresh token"
 	userGone     = "user no longer exists"
 	userNotFound = "user not found"
+
+	// signingSlack covers the time between the creation of a refresh token
+	// record and the signing of the access token that goes with it.
+	signingSlack = time.Minute
 )
 
 // Deps is what a Service needs.
@@ -240,6 +244,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (model.Token
 	switch {
 	case errors.Is(err, model.ErrTokenReuse):
 		log.FromContext(ctx, s.logger).Warn("refresh token reused, its session is revoked")
+		s.revokeReusedSession(ctx, refreshToken)
 		return model.Tokens{}, apperr.Unauthenticated(badRefresh)
 	case errors.Is(err, model.ErrTokenInvalid):
 		return model.Tokens{}, apperr.Unauthenticated(badRefresh)
@@ -249,19 +254,49 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (model.Token
 	return s.tokens(stored.UserID, stored.FamilyID, raw)
 }
 
+// revokeReusedSession rejects the access tokens of the family of a reused
+// refresh token. It fails open: the request is refused either way and the
+// family is already revoked in the store, so a failure is only logged, and the
+// access tokens of the session then live until they expire.
+func (s *Service) revokeReusedSession(ctx context.Context, refreshToken string) {
+	// A client that hangs up must not stop the revocation.
+	ctx = context.WithoutCancel(ctx)
+	rec, err := s.store.RefreshTokenByHash(ctx, hashToken(refreshToken))
+	if err == nil {
+		err = s.revoker.RevokeSessions(ctx, []string{rec.FamilyID}, s.signer.MaxAge())
+	}
+	if err != nil {
+		log.FromContext(ctx, s.logger).Error("revoke access tokens of a reused session", "error", err.Error())
+	}
+}
+
 // Logout implements model.Service.
 func (s *Service) Logout(ctx context.Context, p authn.Principal, refreshToken string) error {
 	now := s.time()
 	if err := s.store.RevokeFamily(ctx, p.SessionID, now); err != nil {
 		return internal("revoke session", err)
 	}
+	var other string
 	if refreshToken != "" {
-		if err := s.revokeOwnFamily(ctx, p, refreshToken, now); err != nil {
+		var err error
+		if other, err = s.revokeOwnFamily(ctx, p, refreshToken, now); err != nil {
 			return err
 		}
 	}
 	// Last, so that the access token still works for a retry until all is done.
-	if err := s.revoker.Revoke(ctx, p.JTI, p.ExpiresAt); err != nil {
+	// The other session goes first, then the current one, each in its own call:
+	// a failure never leaves the current one revoked with the other one not.
+	var err error
+	if other != "" {
+		err = s.revoker.RevokeSessions(ctx, []string{other}, s.signer.MaxAge())
+	}
+	if err == nil {
+		err = s.revoker.RevokeSessions(ctx, []string{p.SessionID}, s.signer.MaxAge())
+	}
+	if err == nil {
+		err = s.revoker.Revoke(ctx, p.JTI, p.ExpiresAt)
+	}
+	if err != nil {
 		e := apperr.Unavailable("try again later")
 		e.Err = err
 		return e
@@ -269,23 +304,25 @@ func (s *Service) Logout(ctx context.Context, p authn.Principal, refreshToken st
 	return nil
 }
 
-// revokeOwnFamily revokes the family of refreshToken if it is a live token of
-// the user of p, and ignores it otherwise.
-func (s *Service) revokeOwnFamily(ctx context.Context, p authn.Principal, refreshToken string, now time.Time) error {
+// revokeOwnFamily revokes the family of refreshToken if it is an unexpired token
+// of the user of p, of another session than p's, and returns its ID. The ID is
+// returned for an already revoked family too, so that a retry of a logout still
+// revokes its access tokens. Any other token is ignored and returns "".
+func (s *Service) revokeOwnFamily(ctx context.Context, p authn.Principal, refreshToken string, now time.Time) (string, error) {
 	rec, err := s.store.RefreshTokenByHash(ctx, hashToken(refreshToken))
 	if errors.Is(err, model.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return internal("look up refresh token", err)
+		return "", internal("look up refresh token", err)
 	}
-	if rec.UserID != p.UserID || rec.FamilyID == p.SessionID || rec.RevokedAt != nil || !now.Before(rec.ExpiresAt) {
-		return nil
+	if rec.UserID != p.UserID || rec.FamilyID == p.SessionID || !now.Before(rec.ExpiresAt) {
+		return "", nil
 	}
 	if err := s.store.RevokeFamily(ctx, rec.FamilyID, now); err != nil {
-		return internal("revoke session of refresh token", err)
+		return "", internal("revoke session of refresh token", err)
 	}
-	return nil
+	return rec.FamilyID, nil
 }
 
 // Me implements model.Service.
@@ -332,7 +369,21 @@ func (s *Service) ChangePassword(ctx context.Context, p authn.Principal, current
 	if err != nil {
 		return passwordError(err)
 	}
-	if err := s.store.SetPasswordRevokeOthers(ctx, p.UserID, hash, p.SessionID, s.time()); err != nil {
+	now := s.time()
+	// An older family has no access token that is still accepted.
+	since := now.Add(-s.signer.MaxAge() - signingSlack)
+	var revokeErr error
+	err = s.store.SetPasswordRevokeOthers(ctx, p.UserID, hash, p.SessionID, now, since,
+		func(ctx context.Context, familyIDs []string) error {
+			revokeErr = s.revoker.RevokeSessions(ctx, familyIDs, s.signer.MaxAge())
+			return revokeErr
+		})
+	if revokeErr != nil {
+		e := apperr.Unavailable("try again later")
+		e.Err = err
+		return e
+	}
+	if err != nil {
 		return ownUserError("set password", err)
 	}
 	return nil

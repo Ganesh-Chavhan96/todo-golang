@@ -13,8 +13,9 @@ import { formatActivity } from './format.ts';
 /**
  * Display names by user ID: the members, and for the owner also the invitees,
  * who include former members. Names are optional, so failures are only logged.
+ * A new version loads them again.
  */
-function useNames({ id, role }: Project): ReadonlyMap<string, string> {
+function useNames({ id, role }: Project, version: number): ReadonlyMap<string, string> {
   const [names, setNames] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     const add = (users: { id: string; display_name: string }[]) =>
@@ -30,7 +31,7 @@ function useNames({ id, role }: Project): ReadonlyMap<string, string> {
         failed,
       );
     }
-  }, [id, role]);
+  }, [id, role, version]);
   return names;
 }
 
@@ -43,16 +44,22 @@ function Feed({ project }: { project: Project }) {
     [project.id],
   );
   const events = usePagedList(fetchPage);
-  const names = useNames(project);
+  const [version, setVersion] = useState(0);
+  const names = useNames(project, version);
+  const refresh = () => {
+    events.reload();
+    setVersion((current) => current + 1);
+  };
 
-  // The project loaded, so a 404 here means that the server has no feed.
+  // The project loaded, so a 404 here means that it has since been moved to the
+  // trash or that the user is no longer a member.
   if (events.error instanceof ApiError && events.error.status === 404) {
-    return <p>Activity isn't available yet.</p>;
+    return <p>Activity is not available. You may no longer have access to this project.</p>;
   }
   return (
     <>
       <p>
-        <button type="button" onClick={events.reload} disabled={events.loading}>
+        <button type="button" onClick={refresh} disabled={events.loading}>
           Refresh
         </button>
       </p>

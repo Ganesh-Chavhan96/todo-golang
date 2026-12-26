@@ -32,6 +32,11 @@ tasks:
     cmds:
       - '{{.COMPOSE}} ps'
 
+  events:replay:
+    desc: Publish the sent events of the last 7 days again, to rebuild the activity feed
+    cmds:
+      - '{{.COMPOSE}} exec todo /todo replay'
+
   build:
     desc: Build all Go packages
     cmds:

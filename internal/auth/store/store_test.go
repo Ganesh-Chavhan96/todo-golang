@@ -474,7 +474,7 @@ func TestSetPasswordRevokeOthers(t *testing.T) {
 	}
 
 	now := base.Add(time.Hour)
-	if err := s.SetPasswordRevokeOthers(ctx, alice.ID, "new-hash", "f-keep", now); err != nil {
+	if err := s.SetPasswordRevokeOthers(ctx, alice.ID, "new-hash", "f-keep", now, earlier, revokeNothing); err != nil {
 		t.Fatal(err)
 	}
 	alice.PasswordHash, alice.UpdatedAt = "new-hash", model.TruncateTime(now)
@@ -486,11 +486,13 @@ func TestSetPasswordRevokeOthers(t *testing.T) {
 	wantRevokedAt(t, s, "hash-drop1", now)
 	wantRevokedAt(t, s, "hash-drop2", earlier)
 
-	err := s.SetPasswordRevokeOthers(ctx, "nope", "secret-hash", "f-keep", now)
+	err := s.SetPasswordRevokeOthers(ctx, "nope", "secret-hash", "f-keep", now, earlier, revokeNothing)
 	if !errors.Is(err, model.ErrNotFound) || strings.Contains(err.Error(), "secret-hash") {
 		t.Errorf("error = %v, want ErrNotFound", err)
 	}
 }
+
+func revokeNothing(context.Context, []string) error { return nil }
 
 func TestRevokeFamily(t *testing.T) {
 	ctx := t.Context()
@@ -508,5 +510,46 @@ func TestRevokeFamily(t *testing.T) {
 	wantNotRevoked(t, s, "hash-t2")
 	if err := s.RevokeFamily(ctx, "nope", base); err != nil {
 		t.Errorf("unknown family: %v", err)
+	}
+}
+
+func TestSetPasswordRevokeOthersCallback(t *testing.T) {
+	s := newStore(t)
+	ctx := t.Context()
+	alice := createUser(t, s, "alice")
+	for i, family := range []string{"f-old", "f-new", "f-keep"} {
+		err := s.InsertRefreshToken(ctx, model.RefreshToken{
+			ID: family, UserID: alice.ID, FamilyID: family, TokenHash: family,
+			CreatedAt: base.Add(time.Duration(i) * time.Hour), ExpiresAt: base.Add(24 * time.Hour),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	since, now := base.Add(time.Hour), base.Add(3*time.Hour)
+
+	errRevoke := errors.New("revoke failed")
+	err := s.SetPasswordRevokeOthers(ctx, alice.ID, "new-hash", "f-keep", now, since,
+		func(context.Context, []string) error { return errRevoke })
+	if !errors.Is(err, errRevoke) {
+		t.Fatalf("error = %v", err)
+	}
+	u, err := s.UserByID(ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := s.RefreshTokenByHash(ctx, "f-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.PasswordHash != alice.PasswordHash || tok.RevokedAt != nil {
+		t.Error("a failed revocation changed the database")
+	}
+
+	var got []string
+	err = s.SetPasswordRevokeOthers(ctx, alice.ID, "new-hash", "f-keep", now, since,
+		func(_ context.Context, families []string) error { got = families; return nil })
+	if err != nil || len(got) != 1 || got[0] != "f-new" {
+		t.Errorf("families = %q, %v; want f-new", got, err)
 	}
 }

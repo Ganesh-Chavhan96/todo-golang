@@ -246,15 +246,15 @@ func start(t *testing.T, auth authServer, valkeyAddr string) instance {
 
 	httpAddr := freeAddr(t)
 	vars := map[string]string{
-		"HTTP_ADDR":           httpAddr,
-		"DB_PATH":             filepath.Join(dir, "todo.db"),
-		"VALKEY_ADDR":         valkeyAddr,
-		"AUTH_GRPC_ADDR":      auth.addr,
-		"JWT_PUBLIC_KEY_FILE": keyFile,
-		"INTERNAL_GRPC_TOKEN": grpcToken,
-		"CURSOR_HMAC_KEYS":    "v1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-		// Nothing sends to the queue yet.
-		"SQS_QUEUE_URL": "http://localhost:9324/000000000000/todo-events.fifo",
+		"HTTP_ADDR":            httpAddr,
+		"DB_PATH":              filepath.Join(dir, "todo.db"),
+		"VALKEY_ADDR":          valkeyAddr,
+		"AUTH_GRPC_ADDR":       auth.addr,
+		"JWT_PUBLIC_KEY_FILE":  keyFile,
+		"INTERNAL_GRPC_TOKEN":  grpcToken,
+		"CURSOR_HMAC_KEYS":     "v1:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		"SQS_QUEUE_URL":        "http://localhost:9324/000000000000/todo-events.fifo",
+		"AWS_ENDPOINT_URL_SQS": cmp.Or(os.Getenv("AWS_ENDPOINT_URL_SQS"), "http://localhost:9324"),
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

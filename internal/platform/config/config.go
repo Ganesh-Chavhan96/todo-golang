@@ -14,6 +14,13 @@ import (
 	"time"
 )
 
+// The default REST listen addresses, which the health checks of the services
+// also use.
+const (
+	DefaultAuthHTTPAddr = ":8081"
+	DefaultTodoHTTPAddr = ":8082"
+)
+
 const (
 	minGRPCTokenLen  = 43
 	minCursorKeySize = 32
@@ -48,6 +55,8 @@ type Auth struct {
 	RefreshTokenTTL   time.Duration
 	LoginAcctPerMin   int
 	LoginIPPerMin     int
+	RegisterIPPerMin  int
+	RefreshIPPerMin   int
 }
 
 // Todo is the configuration of the todo service.
@@ -59,6 +68,9 @@ type Todo struct {
 	AuthGRPCAddr     string
 	SQSQueueURL      string
 	SQSEndpointURL   string
+	SQSDeadLetterURL string // of the dead-letter queue, whose depth is a metric
+
+	OutboxPollInterval time.Duration // between two polls of the outbox
 
 	TrashPurgeInterval time.Duration // between two purges of expired trash
 }
@@ -76,13 +88,15 @@ type LookupFunc func(string) (string, bool)
 func LoadAuth(lookup LookupFunc) (Auth, error) {
 	l := &loader{lookup: lookup}
 	cfg := Auth{
-		Common:            l.common(":8081", "/data/auth.db"),
+		Common:            l.common(DefaultAuthHTTPAddr, "/data/auth.db"),
 		GRPCAddr:          l.str("GRPC_ADDR", ":9091"),
 		JWTPrivateKeyFile: l.required("JWT_PRIVATE_KEY_FILE"),
 		AccessTokenTTL:    l.tokenTTL("ACCESS_TOKEN_TTL", 15*time.Minute),
 		RefreshTokenTTL:   l.tokenTTL("REFRESH_TOKEN_TTL", 7*24*time.Hour),
 		LoginAcctPerMin:   l.positiveInt("RL_LOGIN_ACCT_PER_MIN", 5),
 		LoginIPPerMin:     l.positiveInt("RL_LOGIN_IP_PER_MIN", 20),
+		RegisterIPPerMin:  l.positiveInt("RL_REGISTER_IP_PER_MIN", 10),
+		RefreshIPPerMin:   l.positiveInt("RL_REFRESH_IP_PER_MIN", 60),
 	}
 	if cfg.AccessTokenTTL >= cfg.RefreshTokenTTL {
 		l.fail("ACCESS_TOKEN_TTL", "%s is not less than REFRESH_TOKEN_TTL (%s)", cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
@@ -97,14 +111,21 @@ func LoadAuth(lookup LookupFunc) (Auth, error) {
 func LoadTodo(lookup LookupFunc) (Todo, error) {
 	l := &loader{lookup: lookup}
 	cfg := Todo{
-		Common:           l.common(":8082", "/data/todo.db"),
+		Common:           l.common(DefaultTodoHTTPAddr, "/data/todo.db"),
 		CursorKeys:       l.cursorKeys("CURSOR_HMAC_KEYS"),
 		JWTPublicKeyFile: l.required("JWT_PUBLIC_KEY_FILE"),
 		AuthGRPCAddr:     l.str("AUTH_GRPC_ADDR", "auth:9091"),
 		SQSQueueURL:      l.required("SQS_QUEUE_URL"),
-		SQSEndpointURL:   l.str("AWS_ENDPOINT_URL_SQS", ""),
+		SQSEndpointURL:   l.required("AWS_ENDPOINT_URL_SQS"),
+		SQSDeadLetterURL: l.str("SQS_DLQ_URL", ""),
+
+		OutboxPollInterval: l.positiveDuration("OUTBOX_POLL_INTERVAL", time.Second),
 
 		TrashPurgeInterval: l.positiveDuration("TRASH_PURGE_INTERVAL", time.Hour),
+	}
+	if cfg.SQSDeadLetterURL == "" && cfg.SQSQueueURL != "" {
+		// The naming of deploy/compose/elasticmq.conf.
+		cfg.SQSDeadLetterURL = strings.TrimSuffix(cfg.SQSQueueURL, ".fifo") + "-dlq.fifo"
 	}
 	if err := errors.Join(l.errs...); err != nil {
 		return Todo{}, err

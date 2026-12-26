@@ -50,7 +50,7 @@ export interface paths {
         /**
          * Rotate the refresh token
          * @description Returns a new token pair and invalidates the presented refresh token.
-         *     Presenting an already used refresh token revokes its whole token family.
+         *     Presenting an already used refresh token revokes its whole token family and its access tokens.
          */
         post: operations["refreshTokens"];
         delete?: never;
@@ -70,9 +70,9 @@ export interface paths {
         put?: never;
         /**
          * Sign out
-         * @description Revokes the family of the refresh token and the access token used for this request.
-         *     An unknown, expired or already revoked refresh token, or one that belongs to another user,
-         *     is ignored and still returns 204.
+         * @description Revokes the current session and the family of the refresh token, with the access tokens of both.
+         *     An unknown or expired refresh token, or one that belongs to another user, is ignored and
+         *     still returns 204.
          */
         post: operations["logout"];
         delete?: never;
@@ -508,6 +508,9 @@ export interface operations {
             /** @description The user was created. No tokens are issued, so sign in next. */
             201: {
                 headers: {
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -527,6 +530,7 @@ export interface operations {
             400: components["responses"]["ValidationFailed"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             503: components["responses"]["Unavailable"];
         };
@@ -621,6 +625,9 @@ export interface operations {
             /** @description A new token pair */
             200: {
                 headers: {
+                    "RateLimit-Limit": components["headers"]["RateLimitLimit"];
+                    "RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+                    "RateLimit-Reset": components["headers"]["RateLimitReset"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -639,6 +646,7 @@ export interface operations {
             400: components["responses"]["ValidationFailed"];
             401: components["responses"]["Unauthenticated"];
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
             503: components["responses"]["Unavailable"];
         };

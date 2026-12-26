@@ -142,7 +142,9 @@ type Received struct {
 	// including those of the trace context.
 	Attributes map[string]string
 	// Ctx is the context of the Receive call plus the trace context of the
-	// sender. Use it to handle the message.
+	// sender. Use it to handle the message. It is canceled with the context of
+	// Receive, so a consumer that finishes its messages on shutdown needs
+	// context.WithoutCancel(Ctx) with a timeout of its own.
 	Ctx context.Context
 }
 
@@ -258,4 +260,29 @@ func seconds(d, limit time.Duration) (int32, error) {
 		return 0, fmt.Errorf("%s is not a whole number of seconds from 0 to %s", d, limit)
 	}
 	return int32(d / time.Second), nil //nolint:gosec // at most limit, which fits
+}
+
+// Depth returns the approximate number of messages in the queue, those that are
+// received and not yet deleted included.
+func (c *Client) Depth(ctx context.Context, queueURL string) (int, error) {
+	names := []types.QueueAttributeName{
+		types.QueueAttributeNameApproximateNumberOfMessages,
+		types.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
+	}
+	out, err := c.sqs.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{
+		QueueUrl:       aws.String(queueURL),
+		AttributeNames: names,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("depth of queue %s: %w", queueURL, err)
+	}
+	total := 0
+	for _, name := range names {
+		n, err := strconv.Atoi(out.Attributes[string(name)])
+		if err != nil {
+			return 0, fmt.Errorf("depth of queue %s: attribute %s: %w", queueURL, name, err)
+		}
+		total += n
+	}
+	return total, nil
 }
