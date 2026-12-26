@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/authn"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/config"
@@ -156,7 +157,8 @@ func startPurger(ctx context.Context, cfg config.Todo, logger *slog.Logger, db *
 // startEvents publishes the outbox and builds the activity feed in the
 // background. The returned function stops the relay and then the consumer, and
 // waits for each. They don't stop with ctx, so that they run while the requests
-// in flight finish.
+// in flight finish. The consumer stops handling what it has received
+// SHUTDOWN_TIMEOUT after ctx is done, the deadline that the requests have too.
 func startEvents(ctx context.Context, cfg config.Todo, logger *slog.Logger, telemetry *otel.Telemetry,
 	db *sqlitex.DB,
 ) (func(), error) {
@@ -172,19 +174,29 @@ func startEvents(ctx context.Context, cfg config.Todo, logger *slog.Logger, tele
 	if err != nil {
 		return nil, err
 	}
+	detached := context.WithoutCancel(ctx)
+	drain, endDrain := context.WithCancel(detached)
 	feed, err := consumer.New(consumer.Config{ //nolint:contextcheck // as for build
+		Drain: drain,
 		Queue: queue, QueueURL: cfg.SQSQueueURL, DeadLetterURL: cfg.SQSDeadLetterURL, Projection: st,
 		Logger: logger, Meter: telemetry.Meter(),
 	})
 	if err != nil {
+		endDrain()
 		return nil, err
 	}
-	detached := context.WithoutCancel(ctx)
+	startDrain := func() { time.AfterFunc(cfg.ShutdownTimeout, endDrain) }
+	stopWatching := context.AfterFunc(ctx, startDrain)
 	stopRelay := runInBackground(detached, outbox.Run)
 	stopConsumer := runInBackground(detached, feed.Run)
 	return func() {
+		// If ctx isn't done, the server failed and the deadline starts now.
+		if stopWatching() {
+			startDrain()
+		}
 		stopRelay()
 		stopConsumer()
+		endDrain()
 	}, nil
 }
 

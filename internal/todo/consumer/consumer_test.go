@@ -112,3 +112,35 @@ func TestFailureLeavesTheMessage(t *testing.T) {
 		t.Errorf("deleted %v", q.deleted)
 	}
 }
+
+type drainingProjection struct {
+	stop  context.CancelFunc
+	calls int
+}
+
+// AddActivity ends the drain while the first message is being handled.
+func (p *drainingProjection) AddActivity(ctx context.Context, _ model.Event) error {
+	p.calls++
+	p.stop()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestDrainIsBounded(t *testing.T) {
+	q := &fakeQueue{
+		msgs:    []sqsx.Received{message(t, "r1", 1), message(t, "r2", 1)},
+		delayed: map[string]time.Duration{},
+	}
+	drain, stop := context.WithCancel(context.Background())
+	p := &drainingProjection{stop: stop}
+	c, err := New(Config{Queue: q, QueueURL: "q", Projection: p, Drain: drain})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if p.calls != 1 || len(q.deleted) != 0 {
+		t.Errorf("handled = %d, deleted = %v", p.calls, q.deleted)
+	}
+}

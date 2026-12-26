@@ -54,8 +54,12 @@ type Config struct {
 	// RetryDelay is how long a message stays hidden after its receive with the
 	// given count failed. nil means 2 s doubled for each earlier receive.
 	RetryDelay func(receiveCount int) time.Duration
-	Logger     *slog.Logger // nil means slog.Default()
-	Meter      metric.Meter // nil records nothing
+	// Drain ends the handling of received messages when it is done, so that a
+	// shutdown is bounded. The messages left over are redelivered. nil means no
+	// bound but the 10 s of each message.
+	Drain  context.Context
+	Logger *slog.Logger // nil means slog.Default()
+	Meter  metric.Meter // nil records nothing
 }
 
 // Consumer handles the events of the queue.
@@ -80,6 +84,9 @@ func New(c Config) (*Consumer, error) {
 	}
 	if c.RetryDelay == nil {
 		c.RetryDelay = retryDelay
+	}
+	if c.Drain == nil {
+		c.Drain = context.Background()
 	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
@@ -131,7 +138,7 @@ func retryDelay(receiveCount int) time.Duration {
 }
 
 // Run handles messages until ctx is done. Messages already received are handled
-// before it returns.
+// before it returns, unless Config.Drain is done first.
 func (c *Consumer) Run(ctx context.Context) {
 	backoff := minBackoff
 	for ctx.Err() == nil {
@@ -157,6 +164,9 @@ func (c *Consumer) RunOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, m := range msgs {
+		if c.cfg.Drain.Err() != nil {
+			break
+		}
 		c.process(m) //nolint:contextcheck // m.Ctx is its context
 	}
 	return len(msgs), nil
@@ -166,6 +176,7 @@ func (c *Consumer) process(m sqsx.Received) {
 	// m.Ctx is canceled with the poll loop, but a received message is finished.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.Ctx), handleTimeout)
 	defer cancel()
+	defer context.AfterFunc(c.cfg.Drain, cancel)()
 	ctx, span := otel.Tracer(tracerName).Start(ctx, "todo-events process",
 		trace.WithSpanKind(trace.SpanKindConsumer),
 		trace.WithAttributes(attribute.String("messaging.system", "aws_sqs")))
