@@ -18,7 +18,6 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/auth/endpoint"
-	"github.com/Ganesh-Chavhan96/todo-golang/internal/auth/limits"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/auth/service"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/auth/store"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/auth/store/migrations"
@@ -71,10 +70,6 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	ipLimits, err := limits.Load(getenv)
-	if err != nil {
-		return fmt.Errorf("load config: %w", err)
-	}
 	logger := log.New(cfg.LogLevel, cfg.LogFormat, stdout, serviceName)
 	slog.SetDefault(logger)
 
@@ -107,7 +102,7 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 	defer vk.Close()
 
 	// The counters that build makes have no context to inherit.
-	handler, grpcServer, err := build(cfg, ipLimits, logger, telemetry, db, vk) //nolint:contextcheck
+	handler, grpcServer, err := build(cfg, logger, telemetry, db, vk) //nolint:contextcheck
 	if err != nil {
 		return err
 	}
@@ -140,7 +135,7 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 }
 
 // build wires the service into its REST handler and gRPC server.
-func build(cfg config.Auth, ipLimits limits.IP, logger *slog.Logger, telemetry *otel.Telemetry, db *sqlitex.DB, vk *valkeyx.Client,
+func build(cfg config.Auth, logger *slog.Logger, telemetry *otel.Telemetry, db *sqlitex.DB, vk *valkeyx.Client,
 ) (http.Handler, *grpc.Server, error) {
 	pemBytes, err := os.ReadFile(cfg.JWTPrivateKeyFile)
 	if err != nil {
@@ -215,8 +210,8 @@ func build(cfg config.Auth, ipLimits limits.IP, logger *slog.Logger, telemetry *
 
 		RegisterLimiter:  registerLimiter,
 		RefreshLimiter:   refreshLimiter,
-		RegisterIPPerMin: ipLimits.RegisterPerMin,
-		RefreshIPPerMin:  ipLimits.RefreshPerMin,
+		RegisterIPPerMin: cfg.RegisterIPPerMin,
+		RefreshIPPerMin:  cfg.RefreshIPPerMin,
 	})
 	if err != nil {
 		return nil, nil, err
