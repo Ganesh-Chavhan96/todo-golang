@@ -20,7 +20,11 @@ var (
 )
 
 const (
-	outboxColumns = `seq, event_id, project_id, type, payload, traceparent`
+	// parkedPrefix starts the sent_at of a parked row, followed by the reason.
+	parkedPrefix = "parked:"
+
+	outboxColumns = `seq, event_id, project_id, type, payload, traceparent,
+		coalesce(sent_at LIKE '` + parkedPrefix + `%', 0)`
 
 	unsentEvents = `SELECT ` + outboxColumns + ` FROM outbox WHERE sent_at IS NULL AND seq > ? ORDER BY seq LIMIT ?`
 	sentEvents   = `SELECT ` + outboxColumns + ` FROM outbox WHERE sent_at IS NOT NULL AND seq > ? ORDER BY seq LIMIT ?`
@@ -52,7 +56,7 @@ func scanOutbox(row scanner) (model.OutboxEvent, error) {
 		traceparent sql.NullString
 		p           events.Payload
 	)
-	if err := row.Scan(&ev.Seq, &ev.EventID, &ev.ProjectID, &ev.Type, &payload, &traceparent); err != nil {
+	if err := row.Scan(&ev.Seq, &ev.EventID, &ev.ProjectID, &ev.Type, &payload, &traceparent, &e.Parked); err != nil {
 		return e, err
 	}
 	if err := json.Unmarshal([]byte(payload), &p); err != nil {
@@ -76,12 +80,21 @@ func (s *Store) MarkSent(ctx context.Context, seq int64, now time.Time) error {
 	return nil
 }
 
+// MarkParked implements model.OutboxStore.
+func (s *Store) MarkParked(ctx context.Context, seq int64, reason string) error {
+	if _, err := s.db.Write.ExecContext(ctx,
+		`UPDATE outbox SET sent_at = ? WHERE seq = ?`, parkedPrefix+reason, seq); err != nil {
+		return fmt.Errorf("park event %d: %w", seq, err)
+	}
+	return nil
+}
+
 // DeleteSent implements model.OutboxStore.
 func (s *Store) DeleteSent(ctx context.Context, cutoff time.Time, limit int) (int, error) {
 	res, err := s.db.Write.ExecContext(ctx,
 		`DELETE FROM outbox WHERE seq IN (
-		     SELECT seq FROM outbox WHERE created_at <= ? AND sent_at IS NOT NULL LIMIT ?)`,
-		sqlitex.FormatTime(cutoff), limit)
+		     SELECT seq FROM outbox WHERE created_at <= ? AND sent_at NOT LIKE ? LIMIT ?)`,
+		sqlitex.FormatTime(cutoff), parkedPrefix+"%", limit)
 	if err != nil {
 		return 0, fmt.Errorf("delete sent events: %w", err)
 	}

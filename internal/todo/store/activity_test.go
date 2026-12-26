@@ -50,6 +50,24 @@ func TestOutbox(t *testing.T) {
 	if rows, err := f.s.UnsentEvents(ctx, 0, 10); err != nil || len(rows) != 1 || rows[0].Event.ProjectID != "p2" {
 		t.Errorf("left = %+v, %v", rows, err)
 	}
+
+	// A parked row is no longer unsent, is replayable and is never deleted.
+	unsent, err := f.s.UnsentEvents(ctx, 0, 10)
+	if err != nil || len(unsent) != 1 {
+		t.Fatalf("UnsentEvents = %+v, %v", unsent, err)
+	}
+	if err := f.s.MarkParked(ctx, unsent[0].Event.Seq, "MessageTooLong"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.s.DeleteSent(ctx, at(24*time.Hour), 10); err != nil || n != 0 {
+		t.Errorf("DeleteSent of a parked row = %d, %v", n, err)
+	}
+	if left, err := f.s.UnsentEvents(ctx, 0, 10); err != nil || len(left) != 0 {
+		t.Errorf("unsent after park = %+v, %v", left, err)
+	}
+	if parked, err := f.s.SentEvents(ctx, 0, 10); err != nil || len(parked) != 1 || !parked[0].Parked {
+		t.Errorf("parked = %+v, %v", parked, err)
+	}
 }
 
 func TestActivityFeed(t *testing.T) {

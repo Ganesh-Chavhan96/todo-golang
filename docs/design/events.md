@@ -44,17 +44,19 @@ The relay (`internal/todo/relay`) builds the envelope from the row:
 |---|---|
 | Poll | Every `OUTBOX_POLL_INTERVAL`, unsent rows in `seq` order. A row is marked sent after the queue accepts it |
 | Send | `MessageGroupId` = `project_id`, `MessageDeduplicationId` = `event_id`. A failed send holds back the later events of that project only, with a backoff of 1 s doubling to 1 min. 5 failures in a row end the poll |
+| Parked | A send that can never succeed (`InvalidMessageContents`, message too large, or an envelope that can't be encoded) is not retried. The row is parked: `sent_at` holds `parked:<reason>`, the relay logs an error and counts `outbox_parked_total`, and the later events of the project continue. Parked rows are never deleted |
 | Trace | The publish span continues `outbox.traceparent`, and the message carries it, so one trace covers the request, the relay and the consumer |
 | Consume | Insert into `activity`, ignoring a duplicate `event_id`, then delete the message. An event of a permanently deleted project is dropped |
 | Failure | The message becomes visible again after 2, 4, 8, 16 and 32 s. After 5 receives the queue moves it to the dead-letter queue, about 1 min after the first |
-| Shutdown | After the HTTP requests have drained, the relay stops, then the consumer, which first finishes the messages it has received |
+| Shutdown | After the HTTP requests have drained, the relay stops, then the consumer, which finishes the messages it has received until `SHUTDOWN_TIMEOUT` after the stop signal. The rest are redelivered |
 | Retention | Once an hour, sent rows created 7 days ago or earlier are deleted |
 
 ## Replay
 
-`task events:replay` runs `todo replay` in the `todo` container. It publishes the sent rows that the outbox still has again, in `seq` order, and changes nothing in the database. The running consumer adds the events that the feed is missing and ignores the others, so it can be run at any time and more than once. It stops at the first failed send.
+`task events:replay` runs `todo replay` in the `todo` container. It publishes the sent and parked rows that the outbox still has again, in `seq` order. The only change to the database is that a parked row that the queue now accepts is marked sent. The running consumer adds the events that the feed is missing and ignores the others, so it can be run at any time and more than once. It skips, and logs, a row that fails permanently, and stops at any other failed send.
 
 - Only the events of the last 7 days can be rebuilt
+- To deliver parked events, fix the cause and run a replay. They arrive after later events, but the feed is ordered by `seq`. A row that stays refused stays parked; there is no command to delete it
 - The queue drops a repeated `event_id` for 5 minutes after it was first sent. A replay that soon after has no effect on those events
 - After fixing the cause of dead-lettered messages, a replay delivers their events again. The copies in the dead-letter queue stay until it is purged
 

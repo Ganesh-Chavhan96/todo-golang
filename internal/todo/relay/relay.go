@@ -1,13 +1,16 @@
 // Package relay publishes the events of the outbox to the SQS FIFO queue, and
-// deletes sent rows after Retention.
+// deletes sent rows after Retention. An event that the queue can never accept is
+// parked: it stays in the outbox and no longer holds back its project.
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -65,6 +68,7 @@ type Relay struct {
 	now        func() time.Time
 	logger     *slog.Logger
 	sendErrors metric.Int64Counter
+	parked     metric.Int64Counter
 
 	backoff     map[string]backoff // by project ID, of the projects whose last send failed
 	nextCleanup time.Time
@@ -118,6 +122,12 @@ func (r *Relay) register(meter metric.Meter) error {
 	// So that the series exists before the first failure.
 	r.sendErrors.Add(context.Background(), 0)
 
+	if r.parked, err = meter.Int64Counter("outbox_parked_total",
+		metric.WithDescription("Outbox events parked because the queue can never accept them.")); err != nil {
+		return err
+	}
+	r.parked.Add(context.Background(), 0)
+
 	unsent, err := meter.Int64ObservableGauge("outbox_unsent",
 		metric.WithDescription("Events in the outbox that are not sent yet."))
 	if err != nil {
@@ -161,7 +171,8 @@ func (r *Relay) Run(ctx context.Context) {
 
 // RunOnce publishes the unsent events in seq order and returns how many it
 // sent. A failed send holds back the later events of that project only, until
-// its backoff has passed. It also deletes expired sent events, once an hour.
+// its backoff has passed. A permanent failure parks the event instead, and the
+// later events go on. It also deletes expired sent events, once an hour.
 func (r *Relay) RunOnce(ctx context.Context) (int, error) {
 	now := model.TruncateTime(r.now())
 	sent, err := r.publish(ctx, now)
@@ -195,6 +206,13 @@ func (r *Relay) publish(ctx context.Context, now time.Time) (int, error) {
 					return sent, errors.Join(errs...)
 				}
 				r.sendErrors.Add(ctx, 1)
+				if reason, ok := permanent(err); ok {
+					if err := r.park(ctx, row, reason, err); err != nil {
+						return sent, errors.Join(append(errs, err)...)
+					}
+					delete(r.backoff, project)
+					continue
+				}
 				failures++
 				b.failures++
 				b.retryAt = now.Add(delay(b.failures))
@@ -214,6 +232,52 @@ func (r *Relay) publish(ctx context.Context, now time.Time) (int, error) {
 			return sent, errors.Join(errs...)
 		}
 	}
+}
+
+// permanent reports whether sending the same event again can never succeed, and
+// why. Anything not known to be permanent is retried.
+func permanent(err error) (string, bool) {
+	var marshal *json.MarshalerError
+	if errors.As(err, &marshal) {
+		return "Encoding", true
+	}
+	var api interface {
+		ErrorCode() string
+		ErrorMessage() string
+	}
+	if !errors.As(err, &api) {
+		return "", false
+	}
+	// ElasticMQ prefixes the code with its namespace, as in
+	// "com.amazonaws.sqs#InvalidAttributeValue".
+	code := api.ErrorCode()
+	code = code[strings.LastIndexByte(code, '#')+1:]
+	switch code {
+	case "InvalidMessageContents":
+		return code, true
+	case "InvalidParameterValue":
+		// The code also reports a wrong configuration, so only the size counts.
+		if strings.Contains(api.ErrorMessage(), "shorter than") { // SQS
+			return "MessageTooLong", true
+		}
+	case "InvalidAttributeValue":
+		// ElasticMQ, which names the refusal in the message.
+		if msg := api.ErrorMessage(); msg == "MessageTooLong" || msg == "InvalidMessageContents" {
+			return msg, true
+		}
+	}
+	return "", false
+}
+
+func (r *Relay) park(ctx context.Context, row model.OutboxEvent, reason string, cause error) error {
+	// The queue has refused it, so record that even if we are stopping.
+	if err := r.store.MarkParked(context.WithoutCancel(ctx), row.Event.Seq, reason); err != nil {
+		return err
+	}
+	r.parked.Add(ctx, 1)
+	r.logger.Error("parked outbox event", "seq", row.Event.Seq, "event_id", row.Event.EventID,
+		"project_id", row.Event.ProjectID, "reason", reason, "error", cause.Error())
+	return nil
 }
 
 // delay is the backoff after the given number of failures in a row.
@@ -243,6 +307,10 @@ func (r *Relay) send(ctx context.Context, row model.OutboxEvent) (err error) {
 	if err != nil {
 		return err
 	}
+	// json.Marshal leaves these two as they are, and SQS rejects them. Escaped,
+	// they decode to the same value.
+	body = bytes.ReplaceAll(body, []byte("\uFFFE"), []byte(`\ufffe`))
+	body = bytes.ReplaceAll(body, []byte("\uFFFF"), []byte(`\uffff`))
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	_, err = r.sender.Send(ctx, r.queueURL, sqsx.Message{
@@ -269,10 +337,11 @@ func (r *Relay) cleanup(ctx context.Context, now time.Time) error {
 	}
 }
 
-// Replay sends the already sent events that the outbox still has again, in seq
-// order, and returns how many. It changes nothing in the database. The consumer
-// drops the events it already has, so it can run at any time and more than once.
-// It stops at the first failure.
+// Replay sends the sent and parked events that the outbox still has again, in
+// seq order, and returns how many. The consumer drops the events it already has,
+// so it can run at any time and more than once. The only change to the database
+// is that a parked event that the queue now accepts is marked sent. An event
+// that fails permanently is logged and skipped; any other failure stops it.
 func (r *Relay) Replay(ctx context.Context) (int, error) {
 	var (
 		after int64
@@ -284,10 +353,21 @@ func (r *Relay) Replay(ctx context.Context) (int, error) {
 			return sent, err
 		}
 		for _, row := range rows {
-			if err := r.send(ctx, row); err != nil {
-				return sent, fmt.Errorf("replay event %d: %w", row.Event.Seq, err)
-			}
 			after = row.Event.Seq
+			if err := r.send(ctx, row); err != nil {
+				reason, ok := permanent(err)
+				if !ok {
+					return sent, fmt.Errorf("replay event %d: %w", row.Event.Seq, err)
+				}
+				r.logger.Error("replay event", "seq", row.Event.Seq, "event_id", row.Event.EventID,
+					"reason", reason, "error", err.Error())
+				continue
+			}
+			if row.Parked {
+				if err := r.store.MarkSent(ctx, row.Event.Seq, model.TruncateTime(r.now())); err != nil {
+					return sent, err
+				}
+			}
 			sent++
 		}
 		if len(rows) < batchSize {

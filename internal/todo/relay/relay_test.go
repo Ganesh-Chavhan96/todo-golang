@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,9 +50,18 @@ func (s *fakeStore) MarkSent(_ context.Context, seq int64, _ time.Time) error {
 	return nil
 }
 
+func (s *fakeStore) MarkParked(_ context.Context, seq int64, _ string) error {
+	for _, r := range s.rows {
+		if r.Event.Seq == seq {
+			r.sent, r.Parked = true, true
+		}
+	}
+	return nil
+}
+
 func (s *fakeStore) DeleteSent(_ context.Context, cutoff time.Time, _ int) (int, error) {
 	n := len(s.rows)
-	s.rows = slices.DeleteFunc(s.rows, func(r *row) bool { return r.sent && !r.created.After(cutoff) })
+	s.rows = slices.DeleteFunc(s.rows, func(r *row) bool { return r.sent && !r.Parked && !r.created.After(cutoff) })
 	return n - len(s.rows), nil
 }
 
@@ -59,13 +70,17 @@ func (s *fakeStore) OutboxStats(context.Context) (model.OutboxStats, error) {
 }
 
 type fakeSender struct {
-	down map[string]bool // projects whose sends fail
-	sent []sqsx.Message
+	down   map[string]bool  // projects whose sends fail
+	refuse map[string]error // by event ID
+	sent   []sqsx.Message
 }
 
 func (s *fakeSender) Send(_ context.Context, _ string, m sqsx.Message) (string, error) {
 	if s.down[m.GroupID] {
 		return "", errors.New("queue down")
+	}
+	if err := s.refuse[m.DedupID]; err != nil {
+		return "", fmt.Errorf("send: %w", err)
 	}
 	s.sent = append(s.sent, m)
 	return "id", nil
@@ -186,5 +201,74 @@ func TestReplay(t *testing.T) {
 	}
 	if got := sender.ids(); !slices.Equal(got, []string{"e1", "e1"}) || b.sent {
 		t.Errorf("sent %v, unsent row marked %v", got, b.sent)
+	}
+}
+
+type apiError struct{ code, message string }
+
+func (e apiError) Error() string        { return e.code + ": " + e.message }
+func (e apiError) ErrorCode() string    { return e.code }
+func (e apiError) ErrorMessage() string { return e.message }
+
+func TestNoncharactersAreEscaped(t *testing.T) {
+	const data = "{\"title\":\"a\uFFFEb\uFFFF\"}"
+	ev := newRow(1, "p", start)
+	ev.Event.Data = json.RawMessage(data)
+	sender := &fakeSender{}
+	now := start
+	if _, err := newRelay(t, &fakeStore{rows: []*row{ev}}, sender, &now).RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	body := sender.sent[0].Body
+	if strings.ContainsAny(body, "\uFFFE\uFFFF") {
+		t.Errorf("body has a raw noncharacter: %q", body)
+	}
+	var e model.Event
+	var got struct{ Title string }
+	if err := json.Unmarshal([]byte(body), &e); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(e.Data, &got); err != nil || got.Title != "a\uFFFEb\uFFFF" {
+		t.Errorf("title = %q, %v", got.Title, err)
+	}
+}
+
+func TestPermanentFailureParks(t *testing.T) {
+	for _, refusal := range []apiError{
+		{"InvalidMessageContents", "bad character"},
+		{"InvalidParameterValue", "Message must be shorter than 262144 bytes."},
+		{"com.amazonaws.sqs#InvalidAttributeValue", "MessageTooLong"},
+		{"com.amazonaws.sqs#InvalidAttributeValue", "InvalidMessageContents"},
+	} {
+		store := &fakeStore{rows: []*row{newRow(1, "a", start), newRow(2, "a", start)}}
+		sender := &fakeSender{refuse: map[string]error{"e1": refusal}}
+		now := start
+		r := newRelay(t, store, sender, &now)
+		ctx := context.Background()
+
+		if n, err := r.RunOnce(ctx); err != nil || n != 1 || !store.rows[0].Parked {
+			t.Fatalf("%s: RunOnce = %d, %v", refusal.code, n, err)
+		}
+		// Replay skips it while it is refused, and clears it once it is not.
+		if n, err := r.Replay(ctx); err != nil || n != 1 || !store.rows[0].Parked {
+			t.Fatalf("%s: Replay = %d, %v", refusal.code, n, err)
+		}
+		sender.refuse = nil
+		store.rows[0].Parked = true
+		if n, err := r.Replay(ctx); err != nil || n != 2 {
+			t.Fatalf("%s: second Replay = %d, %v", refusal.code, n, err)
+		}
+	}
+}
+
+func TestOtherErrorsAreRetried(t *testing.T) {
+	for _, err := range []error{
+		errors.New("queue down"),
+		apiError{"InvalidParameterValue", "MessageDeduplicationId is invalid for this queue type"},
+		apiError{"AWS.SimpleQueueService.NonExistentQueue", "no queue"},
+	} {
+		if reason, ok := permanent(err); ok {
+			t.Errorf("permanent(%v) = %s", err, reason)
+		}
 	}
 }
