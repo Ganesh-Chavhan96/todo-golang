@@ -50,4 +50,4 @@ An unfiltered run fails if an operation of [the OpenAPI files](../../api/openapi
 | AC-27.1 | Revocation checks fail closed | `TestValkeyDown` in `internal/platform/authn`; `TestServiceWithValkeyDown` in `cmd/auth` and `cmd/todo` (integration) |
 | AC-27.2 | Rate limits fail open | `TestServiceWithValkeyDown` in `cmd/auth`; `TestFailOpen` in `internal/platform/ratelimit` (integration) |
 
-There is no end-to-end scenario for an SQS outage yet; it comes with the events stage.
+No end-to-end scenario stops SQS. `TestFailureHoldsBackOneProject` and `TestBackoffGrows` in `internal/todo/relay` cover how the relay retries while a send fails.
