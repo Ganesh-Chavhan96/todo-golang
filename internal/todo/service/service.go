@@ -1,5 +1,6 @@
-// Package service implements model.Service, the business logic of the todo
-// service for projects, members and invitations.
+// Package service implements the business logic of the todo service: projects,
+// members and invitations (model.Service), todos, subtasks, the trash and the
+// activity feed.
 package service
 
 import (

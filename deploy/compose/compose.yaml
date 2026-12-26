@@ -59,8 +59,11 @@ services:
       INTERNAL_GRPC_TOKEN: ${INTERNAL_GRPC_TOKEN:?run "task secrets" first}
       INTERNAL_GRPC_TOKEN_PREVIOUS: ${INTERNAL_GRPC_TOKEN_PREVIOUS:-}
       CURSOR_HMAC_KEYS: ${CURSOR_HMAC_KEYS:?run "task secrets" first}
-      # Required by the configuration. The outbox relay that uses them is added
-      # with the events stage.
+      # The outbox relay and the activity consumer. ElasticMQ accepts any
+      # region and credentials, but the SDK needs them.
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: x
+      AWS_SECRET_ACCESS_KEY: x
       SQS_QUEUE_URL: http://elasticmq:9324/000000000000/todo-events.fifo
       AWS_ENDPOINT_URL_SQS: http://elasticmq:9324
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
@@ -78,6 +81,10 @@ services:
       valkey:
         condition: service_healthy
       otel-collector:
+        condition: service_healthy
+      # So that the first events aren't delayed. The service also starts and
+      # serves without it.
+      elasticmq:
         condition: service_healthy
     healthcheck:
       test: [CMD, /todo, healthcheck]

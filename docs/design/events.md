@@ -23,7 +23,7 @@ The todo service records every change as an event. This document describes the e
 
 The service writes the outbox row in the same transaction as the change (`events.Insert`), so there's no change without its event and no event without its change.
 
-The relay (S6-1) builds the envelope from the row:
+The relay (`internal/todo/relay`) builds the envelope from the row:
 
 | Envelope field | Source |
 |---|---|
@@ -37,6 +37,26 @@ The relay (S6-1) builds the envelope from the row:
 | `data` | `data` in `outbox.payload`, unchanged |
 
 `outbox.payload` is `{"actor_id":"…","occurred_at":"…","data":{…}}`. `outbox.created_at` equals `occurred_at`. `outbox.traceparent` holds the W3C `traceparent` of the request that made the change, or an empty string. It isn't part of the envelope: the relay sends it as a message attribute.
+
+## Delivery
+
+| Step | Behavior |
+|---|---|
+| Poll | Every `OUTBOX_POLL_INTERVAL`, unsent rows in `seq` order. A row is marked sent after the queue accepts it |
+| Send | `MessageGroupId` = `project_id`, `MessageDeduplicationId` = `event_id`. A failed send holds back the later events of that project only, with a backoff of 1 s doubling to 1 min. 5 failures in a row end the poll |
+| Trace | The publish span continues `outbox.traceparent`, and the message carries it, so one trace covers the request, the relay and the consumer |
+| Consume | Insert into `activity`, ignoring a duplicate `event_id`, then delete the message. An event of a permanently deleted project is dropped |
+| Failure | The message becomes visible again after 2, 4, 8, 16 and 32 s. After 5 receives the queue moves it to the dead-letter queue, about 1 min after the first |
+| Shutdown | After the HTTP requests have drained, the relay stops, then the consumer, which first finishes the messages it has received |
+| Retention | Once an hour, sent rows created 7 days ago or earlier are deleted |
+
+## Replay
+
+`task events:replay` runs `todo replay` in the `todo` container. It publishes the sent rows that the outbox still has again, in `seq` order, and changes nothing in the database. The running consumer adds the events that the feed is missing and ignores the others, so it can be run at any time and more than once. It stops at the first failed send.
+
+- Only the events of the last 7 days can be rebuilt
+- The queue drops a repeated `event_id` for 5 minutes after it was first sent. A replay that soon after has no effect on those events
+- After fixing the cause of dead-lettered messages, a replay delivers their events again. The copies in the dead-letter queue stay until it is purged
 
 ## S4 event types
 

@@ -50,11 +50,33 @@ describe('activity feed', () => {
     ]);
   });
 
-  it('says so when the server has no feed', async () => {
+  it('says so when the feed is not available to the user', async () => {
     server(() => apiError(404, 'not_found', 'Not found.'));
     open();
 
-    expect(await screen.findByText("Activity isn't available yet.")).toBeInTheDocument();
+    expect(await screen.findByText(/^Activity is not available\./)).toBeInTheDocument();
+  });
+
+  it('loads the names again on refresh', async () => {
+    let name = 'Ada';
+    mockFetch((call) => {
+      if (call.path === '/api/v1/projects/p1') return json(project);
+      if (call.path.includes('/activity')) {
+        return json({ items: [event(1, 'First')], next_cursor: null });
+      }
+      if (call.path.includes('/members')) {
+        const user = { ...ada, display_name: name };
+        return json({ items: [{ user, role: 'owner' }], next_cursor: null });
+      }
+      return json({ items: [], next_cursor: null });
+    });
+    open();
+    expect(await screen.findByText('Ada created "First"')).toBeInTheDocument();
+
+    name = 'Countess';
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+
+    expect(await screen.findByText('Countess created "First"')).toBeInTheDocument();
   });
 
   it('shows another error with a retry', async () => {

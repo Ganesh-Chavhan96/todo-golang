@@ -98,6 +98,7 @@ func NewHandler(eps endpoint.Endpoints, opts Options) (http.Handler, error) {
 	registerTodoRoutes(handle, eps.Todos)
 	registerSubtaskRoutes(handle, eps.Subtasks)
 	registerTrashRoutes(handle, eps.Trash)
+	registerActivityRoutes(handle, eps.Activity)
 
 	docs := swaggerui.Handler("/docs/todo/", openapi.TodoYAML, "todo.yaml")
 	mux.Handle("GET /docs/todo/", docs)
