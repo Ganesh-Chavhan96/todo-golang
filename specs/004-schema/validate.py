@@ -196,7 +196,7 @@ PLANS = {
         ("subtasks", "idx_subtasks_list", True,
          "SELECT * FROM subtasks WHERE todo_id=? AND (position,id)>(?,?) ORDER BY position, id LIMIT 26"),
         ("unsent events", "idx_outbox_unsent", True,
-         "SELECT * FROM outbox WHERE sent_at IS NULL AND seq>? ORDER BY seq LIMIT 100"),
+         "SELECT * FROM outbox WHERE sent_at IS NULL AND parked_at IS NULL AND seq>? ORDER BY seq LIMIT 100"),
         ("event retention", "idx_outbox_created_at", False,
          "DELETE FROM outbox WHERE created_at<? AND sent_at IS NOT NULL"),
         ("activity feed", "idx_activity_feed", True,

@@ -26,7 +26,7 @@ type fakeStore struct{ rows []*row }
 func (s *fakeStore) list(after int64, limit int, sent bool) []model.OutboxEvent {
 	var out []model.OutboxEvent
 	for _, r := range s.rows {
-		if r.sent == sent && r.Event.Seq > after && len(out) < limit {
+		if (r.sent || r.Parked) == sent && r.Event.Seq > after && len(out) < limit {
 			out = append(out, r.OutboxEvent)
 		}
 	}
@@ -44,16 +44,16 @@ func (s *fakeStore) SentEvents(_ context.Context, after int64, limit int) ([]mod
 func (s *fakeStore) MarkSent(_ context.Context, seq int64, _ time.Time) error {
 	for _, r := range s.rows {
 		if r.Event.Seq == seq {
-			r.sent = true
+			r.sent, r.Parked = true, false
 		}
 	}
 	return nil
 }
 
-func (s *fakeStore) MarkParked(_ context.Context, seq int64, _ string) error {
+func (s *fakeStore) MarkParked(_ context.Context, seq int64, _ string, _ time.Time) error {
 	for _, r := range s.rows {
 		if r.Event.Seq == seq {
-			r.sent, r.Parked = true, true
+			r.Parked = true
 		}
 	}
 	return nil
@@ -61,7 +61,7 @@ func (s *fakeStore) MarkParked(_ context.Context, seq int64, _ string) error {
 
 func (s *fakeStore) DeleteSent(_ context.Context, cutoff time.Time, _ int) (int, error) {
 	n := len(s.rows)
-	s.rows = slices.DeleteFunc(s.rows, func(r *row) bool { return r.sent && !r.Parked && !r.created.After(cutoff) })
+	s.rows = slices.DeleteFunc(s.rows, func(r *row) bool { return r.sent && !r.created.After(cutoff) })
 	return n - len(s.rows), nil
 }
 
@@ -254,8 +254,7 @@ func TestPermanentFailureParks(t *testing.T) {
 			t.Fatalf("%s: Replay = %d, %v", refusal.code, n, err)
 		}
 		sender.refuse = nil
-		store.rows[0].Parked = true
-		if n, err := r.Replay(ctx); err != nil || n != 2 {
+		if n, err := r.Replay(ctx); err != nil || n != 2 || !store.rows[0].sent || store.rows[0].Parked {
 			t.Fatalf("%s: second Replay = %d, %v", refusal.code, n, err)
 		}
 	}

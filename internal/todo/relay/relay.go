@@ -133,6 +133,11 @@ func (r *Relay) register(meter metric.Meter) error {
 	if err != nil {
 		return err
 	}
+	parked, err := meter.Int64ObservableGauge("outbox_parked",
+		metric.WithDescription("Events in the outbox that are parked."))
+	if err != nil {
+		return err
+	}
 	lag, err := meter.Float64ObservableGauge("outbox_lag_seconds",
 		metric.WithDescription("Age of the oldest unsent event, or 0."))
 	if err != nil {
@@ -148,9 +153,10 @@ func (r *Relay) register(meter metric.Meter) error {
 			age = max(r.now().Sub(stats.OldestUnsent), 0)
 		}
 		o.ObserveInt64(unsent, int64(stats.Unsent))
+		o.ObserveInt64(parked, int64(stats.Parked))
 		o.ObserveFloat64(lag, age.Seconds())
 		return nil
-	}, unsent, lag)
+	}, unsent, parked, lag)
 	return err
 }
 
@@ -207,7 +213,7 @@ func (r *Relay) publish(ctx context.Context, now time.Time) (int, error) {
 				}
 				r.sendErrors.Add(ctx, 1)
 				if reason, ok := permanent(err); ok {
-					if err := r.park(ctx, row, reason, err); err != nil {
+					if err := r.park(ctx, row, reason, err, now); err != nil {
 						return sent, errors.Join(append(errs, err)...)
 					}
 					delete(r.backoff, project)
@@ -269,9 +275,9 @@ func permanent(err error) (string, bool) {
 	return "", false
 }
 
-func (r *Relay) park(ctx context.Context, row model.OutboxEvent, reason string, cause error) error {
+func (r *Relay) park(ctx context.Context, row model.OutboxEvent, reason string, cause error, now time.Time) error {
 	// The queue has refused it, so record that even if we are stopping.
-	if err := r.store.MarkParked(context.WithoutCancel(ctx), row.Event.Seq, reason); err != nil {
+	if err := r.store.MarkParked(context.WithoutCancel(ctx), row.Event.Seq, reason, now); err != nil {
 		return err
 	}
 	r.parked.Add(ctx, 1)

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/sqlitex"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/model"
 )
 
@@ -51,12 +52,12 @@ func TestOutbox(t *testing.T) {
 		t.Errorf("left = %+v, %v", rows, err)
 	}
 
-	// A parked row is no longer unsent, is replayable and is never deleted.
+	// A parked row is no longer unsent, is replayable and is not deleted.
 	unsent, err := f.s.UnsentEvents(ctx, 0, 10)
 	if err != nil || len(unsent) != 1 {
 		t.Fatalf("UnsentEvents = %+v, %v", unsent, err)
 	}
-	if err := f.s.MarkParked(ctx, unsent[0].Event.Seq, "MessageTooLong"); err != nil {
+	if err := f.s.MarkParked(ctx, unsent[0].Event.Seq, "MessageTooLong", at(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.s.DeleteSent(ctx, at(24*time.Hour), 10); err != nil || n != 0 {
@@ -67,6 +68,26 @@ func TestOutbox(t *testing.T) {
 	}
 	if parked, err := f.s.SentEvents(ctx, 0, 10); err != nil || len(parked) != 1 || !parked[0].Parked {
 		t.Errorf("parked = %+v, %v", parked, err)
+	}
+	const columns = `SELECT coalesce(sent_at, '-') || ' ' || coalesce(park_reason, '-') || ' ' ||
+		(parked_at IS NOT NULL) FROM outbox`
+	if got := f.str(columns); got != "- MessageTooLong 1" {
+		t.Errorf("parked row = %q", got)
+	}
+	// It counts as parked, not as unsent.
+	if stats, err := f.s.OutboxStats(ctx); err != nil || stats != (model.OutboxStats{Parked: 1}) {
+		t.Errorf("OutboxStats of a parked row = %+v, %v", stats, err)
+	}
+
+	// Once the queue has accepted it, it is a sent row like any other.
+	if err := f.s.MarkSent(ctx, unsent[0].Event.Seq, at(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.str(columns); got != sqlitex.FormatTime(at(2*time.Hour))+" - 0" {
+		t.Errorf("replayed row = %q", got)
+	}
+	if n, err := f.s.DeleteSent(ctx, at(24*time.Hour), 10); err != nil || n != 1 {
+		t.Errorf("DeleteSent of a replayed row = %d, %v", n, err)
 	}
 }
 

@@ -149,7 +149,7 @@ All IDs are UUIDv7 stored as text. All times are UTC in RFC 3339 format. The DBM
 | `invitations` | `id`, `project_id`, `inviter_id`, `invitee_id`, `status` (`pending`, `accepted`, `declined`, `cancelled` or `expired`), `expires_at`, `created_at`, `responded_at` | Partial unique index on (`project_id`, `invitee_id`) `WHERE status='pending'` |
 | `todos` | `id`, `project_id`, `title`, `description`, `status`, `priority`, `due_date` (nullable), `assignee_id` (nullable), `creator_id`, `position`, `version`, `created_at`, `updated_at`, `deleted_at`, `deleted_by`, `trashed_with_project` | |
 | `subtasks` | `id`, `todo_id`, `title`, `done`, `position`, `created_at`, `updated_at` | |
-| `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at` | `seq` is autoincrement. `event_id` is unique |
+| `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at`, `parked_at`, `park_reason` | `seq` is autoincrement. `event_id` is unique |
 | `activity` | `event_id`, `project_id`, `seq`, `type`, `actor_id`, `data` (JSON), `occurred_at` | Primary key `event_id`. Index on (`project_id`, `seq` desc) |
 
 ### Text fields
@@ -230,6 +230,7 @@ Metrics:
 | `outbox_lag_seconds` (gauge): age of the oldest unsent event, or 0 | None |
 | `outbox_send_errors_total` | None |
 | `outbox_parked_total` | None |
+| `outbox_parked` (gauge) | None |
 | `events_consumed_total`, duplicates included | None |
 | `events_consume_failures_total` | None |
 | `sqs_dlq_messages` (gauge) | None |
@@ -346,7 +347,7 @@ Delivery:
 - **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only. An event that the queue can never accept is parked instead, so it blocks nothing ([Delivery](events.md#delivery))
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
 - **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
-- **Retention and replay**: sent outbox rows are deleted 7 days after they were created, and unsent rows are kept. `task events:replay` re-publishes the sent ones, and consumer deduplication makes duplicates safe. See [Replay](events.md#replay)
+- **Retention and replay**: sent outbox rows are deleted 7 days after they were created, and unsent and parked rows are kept. `task events:replay` re-publishes the sent ones, and consumer deduplication makes duplicates safe. See [Replay](events.md#replay)
 - **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
 
 ## 6. Resolved open questions

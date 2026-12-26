@@ -66,10 +66,11 @@ type OutboxEvent struct {
 	Parked      bool   // the queue will never accept it as it is
 }
 
-// OutboxStats describes the rows of the outbox that aren't sent yet.
+// OutboxStats describes the rows of the outbox that aren't sent.
 type OutboxStats struct {
 	Unsent       int
 	OldestUnsent time.Time // zero if Unsent is 0
+	Parked       int       // not part of Unsent
 }
 
 // OutboxStore reads and updates the outbox. events.Insert writes its rows.
@@ -79,16 +80,17 @@ type OutboxStore interface {
 	UnsentEvents(ctx context.Context, after int64, limit int) ([]OutboxEvent, error)
 	// SentEvents is UnsentEvents for the rows that have been sent or parked.
 	SentEvents(ctx context.Context, after int64, limit int) ([]OutboxEvent, error)
-	// MarkSent sets the sent time of the row with seq.
+	// MarkSent sets the sent time of the row with seq. A parked row is no longer
+	// parked afterwards.
 	MarkSent(ctx context.Context, seq int64, now time.Time) error
 	// MarkParked takes the row with seq out of the unsent rows without sending
-	// it, and records the reason.
-	MarkParked(ctx context.Context, seq int64, reason string) error
+	// it, and records the time and the reason.
+	MarkParked(ctx context.Context, seq int64, reason string, now time.Time) error
 	// DeleteSent deletes up to limit sent rows that were created at cutoff or
 	// before, and returns how many. Unsent and parked rows are kept however old
 	// they are.
 	DeleteSent(ctx context.Context, cutoff time.Time, limit int) (int, error)
-	// OutboxStats counts the unsent rows.
+	// OutboxStats counts the unsent and the parked rows.
 	OutboxStats(ctx context.Context) (OutboxStats, error)
 }
 
