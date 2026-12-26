@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -456,6 +457,45 @@ func TestChangePassword(t *testing.T) {
 	wantInternal(t, f.svc.ChangePassword(t.Context(), p, next, pw))
 	f.store.fail["UserByID"] = errDB
 	wantInternal(t, f.svc.ChangePassword(t.Context(), p, next, pw))
+}
+
+func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, stale := f.login(t, "ann")
+	f.now = f.now.Add(time.Hour) // the access token of stale has long expired
+	_, p := f.login(t, "ann")
+	other, otherP := f.login(t, "ann")
+	_, loggedOut := f.login(t, "ann")
+	if err := f.svc.Logout(t.Context(), loggedOut, ""); err != nil {
+		t.Fatal(err)
+	}
+	const next = "another long password"
+
+	f.revoker.err = errDB
+	wantCode(t, f.svc.ChangePassword(t.Context(), p, pw, next), apperr.CodeUnavailable)
+	if f.revoked(other.RefreshToken) {
+		t.Error("a failed revocation changed the sessions")
+	}
+	f.login(t, "ann") // the old password still works
+	f.revoker.err, f.revoker.sessions = nil, nil
+
+	if err := f.svc.ChangePassword(t.Context(), p, pw, next); err != nil {
+		t.Fatal(err)
+	}
+	got := f.revoker.sessions
+	for _, sid := range []string{otherP.SessionID, loggedOut.SessionID} {
+		if !slices.Contains(got, sid) {
+			t.Errorf("session %s isn't revoked", sid)
+		}
+	}
+	if slices.Contains(got, p.SessionID) || slices.Contains(got, stale.SessionID) {
+		t.Errorf("revoked %q, which has the current or an expired session", got)
+	}
+	// The lifetime of the signer and the leeway of the verifier.
+	if f.revoker.ttl <= 30*time.Second {
+		t.Errorf("revocation TTL = %s", f.revoker.ttl)
+	}
 }
 
 func TestNoHashingSlot(t *testing.T) {

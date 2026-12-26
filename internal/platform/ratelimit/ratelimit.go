@@ -231,6 +231,16 @@ func LoginIPKey(ip string) string {
 	return "rl:login:ip:" + ip
 }
 
+// RegisterIPKey is the per-address registration bucket.
+func RegisterIPKey(ip string) string {
+	return "rl:register:ip:" + ip
+}
+
+// RefreshIPKey is the per-address token refresh bucket.
+func RefreshIPKey(ip string) string {
+	return "rl:refresh:ip:" + ip
+}
+
 // APIUserKey is the API bucket of a user.
 func APIUserKey(uid string) string {
 	return "rl:api:user:" + uid

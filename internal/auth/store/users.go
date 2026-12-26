@@ -112,7 +112,9 @@ func (s *Store) UpdateUser(ctx context.Context, id string, p model.UserPatch, no
 }
 
 // SetPasswordRevokeOthers implements model.Store.
-func (s *Store) SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepFamily string, now time.Time) error {
+func (s *Store) SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepFamily string, now, issuedSince time.Time,
+	revoke func(ctx context.Context, familyIDs []string) error,
+) error {
 	at := sqlitex.FormatTime(now)
 	err := sqlitex.WithTx(ctx, s.db.Write, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx,
@@ -130,12 +132,42 @@ func (s *Store) SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepF
 		_, err = tx.ExecContext(ctx,
 			"UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND family_id <> ? AND revoked_at IS NULL",
 			at, userID, keepFamily)
-		return err
+		if err != nil {
+			return err
+		}
+		families, err := familiesSince(ctx, tx, userID, keepFamily, issuedSince)
+		if err != nil || len(families) == 0 {
+			return err
+		}
+		// Inside the transaction, so that a failure leaves the password as it
+		// was, and no rotation of these families can run in between.
+		return revoke(ctx, families)
 	})
 	if err != nil {
 		return fmt.Errorf("set password: %w", err)
 	}
 	return nil
+}
+
+// familiesSince returns the families of the user, other than keepFamily, that
+// got a token at or after since.
+func familiesSince(ctx context.Context, tx *sql.Tx, userID, keepFamily string, since time.Time) (_ []string, err error) {
+	rows, err := tx.QueryContext(ctx,
+		"SELECT DISTINCT family_id FROM refresh_tokens WHERE user_id = ? AND family_id <> ? AND created_at >= ?",
+		userID, keepFamily, sqlitex.FormatTime(since))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	var families []string
+	for rows.Next() {
+		var family string
+		if err := rows.Scan(&family); err != nil {
+			return nil, err
+		}
+		families = append(families, family)
+	}
+	return families, rows.Err()
 }
 
 func scanUser(row scanner) (model.User, error) {

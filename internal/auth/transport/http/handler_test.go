@@ -120,6 +120,7 @@ type fixture struct {
 	svc         *fakeService
 	revocations *fakeRevocations
 	limiter     *fakeLimiter
+	ipLimiter   *fakeLimiter
 	handler     http.Handler
 	token       string
 }
@@ -145,6 +146,8 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		svc:         &fakeService{jwks: authn.NewJWKSet(pub)},
 		revocations: &fakeRevocations{},
+		// Not evaluated, so that it sets no headers.
+		ipLimiter: &fakeLimiter{result: ratelimit.Result{Allowed: true}},
 		limiter: &fakeLimiter{result: ratelimit.Result{
 			Evaluated: true, Allowed: true, Limit: 40, Remaining: 39, Reset: time.Second,
 		}},
@@ -152,6 +155,8 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.handler, err = NewHandler(endpoint.MakeAuthEndpoints(f.svc), Options{
 		Verifier: verifier, Revocations: f.revocations, APILimiter: f.limiter, RPS: 20, Burst: 40,
+		RegisterLimiter: f.ipLimiter, RefreshLimiter: f.ipLimiter,
+		RegisterIPPerMin: 10, RefreshIPPerMin: 60,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -676,13 +681,21 @@ func TestNewHandlerOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	valid := Options{Verifier: v, Revocations: &fakeRevocations{}, APILimiter: &fakeLimiter{}, RPS: 1, Burst: 1}
+	valid := Options{
+		Verifier: v, Revocations: &fakeRevocations{}, APILimiter: &fakeLimiter{}, RPS: 1, Burst: 1,
+		RegisterLimiter: &fakeLimiter{}, RefreshLimiter: &fakeLimiter{},
+		RegisterIPPerMin: 1, RefreshIPPerMin: 1,
+	}
 	for name, change := range map[string]func(*Options){
-		"verifier":    func(o *Options) { o.Verifier = nil },
-		"revocations": func(o *Options) { o.Revocations = nil },
-		"limiter":     func(o *Options) { o.APILimiter = nil },
-		"rps":         func(o *Options) { o.RPS = 0 },
-		"burst":       func(o *Options) { o.Burst = 0 },
+		"verifier":         func(o *Options) { o.Verifier = nil },
+		"revocations":      func(o *Options) { o.Revocations = nil },
+		"register limiter": func(o *Options) { o.RegisterLimiter = nil },
+		"refresh limiter":  func(o *Options) { o.RefreshLimiter = nil },
+		"register rate":    func(o *Options) { o.RegisterIPPerMin = 0 },
+		"refresh rate":     func(o *Options) { o.RefreshIPPerMin = 0 },
+		"limiter":          func(o *Options) { o.APILimiter = nil },
+		"rps":              func(o *Options) { o.RPS = 0 },
+		"burst":            func(o *Options) { o.Burst = 0 },
 	} {
 		opts := valid
 		change(&opts)

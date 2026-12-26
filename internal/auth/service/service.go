@@ -34,6 +34,10 @@ const (
 	badRefresh   = "invalid or expired refresh token"
 	userGone     = "user no longer exists"
 	userNotFound = "user not found"
+
+	// signingSlack covers the time between the creation of a refresh token
+	// record and the signing of the access token that goes with it.
+	signingSlack = time.Minute
 )
 
 // Deps is what a Service needs.
@@ -332,7 +336,21 @@ func (s *Service) ChangePassword(ctx context.Context, p authn.Principal, current
 	if err != nil {
 		return passwordError(err)
 	}
-	if err := s.store.SetPasswordRevokeOthers(ctx, p.UserID, hash, p.SessionID, s.time()); err != nil {
+	now := s.time()
+	// An older family has no access token that is still accepted.
+	since := now.Add(-s.signer.MaxAge() - signingSlack)
+	var revokeErr error
+	err = s.store.SetPasswordRevokeOthers(ctx, p.UserID, hash, p.SessionID, now, since,
+		func(ctx context.Context, familyIDs []string) error {
+			revokeErr = s.revoker.RevokeSessions(ctx, familyIDs, s.signer.MaxAge())
+			return revokeErr
+		})
+	if revokeErr != nil {
+		e := apperr.Unavailable("try again later")
+		e.Err = err
+		return e
+	}
+	if err != nil {
 		return ownUserError("set password", err)
 	}
 	return nil

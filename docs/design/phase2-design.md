@@ -34,7 +34,7 @@ Tokens:
 | Key ID | `kid` is the RFC 7638 JWK thumbprint (base64url SHA-256) of the public key |
 | Refresh token | Lasts 7 days (`REFRESH_TOKEN_TTL`) and is stored hashed in SQLite with a `family_id`. It rotates on every use, and reusing an old one revokes the whole family |
 | Logout | Revokes the refresh token family (sets `revoked_at` on all tokens in the family) in `auth.db`, and puts the access token's `jti` in the Valkey revocation list, as key `revoked:jti:{jti}` with a TTL of the token's remaining life plus the 30 s leeway, and at least 1 s |
-| Password change | Revokes all other refresh token families of the user; the current session is kept |
+| Password change | Revokes all other refresh token families of the user; the current session is kept. Their access tokens are rejected at once: each family that got a token within the last access token lifetime is put in the Valkey revocation list as `revoked:sid:{sid}`, with a TTL of the lifetime plus the 30 s leeway. If Valkey can't be written, the password is unchanged and the answer is 503 |
 | Public keys | JWKS served at `/api/v1/auth/.well-known/jwks.json` |
 | JWT library | `github.com/golang-jwt/jwt/v5` v5.4.0 |
 | Verification | EdDSA only. `iss`, `aud`, `exp`, `iat`, `sub`, `sid` and `jti` are required, with a 30 s leeway |
@@ -254,6 +254,8 @@ Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL
 |---|---|---|
 | Login per account | `rl:login:acct:{user_id}`, or `rl:login:acct:{sha256hex(lowercase(identifier))}` | 5 per minute |
 | Login per IP | `rl:login:ip:{ip}` | 20 per minute |
+| Register per IP | `rl:register:ip:{ip}` | 10 per minute |
+| Refresh per IP | `rl:refresh:ip:{ip}` | 60 per minute |
 | API per user | `rl:api:user:{uid}` | 20 per second, burst 40 |
 
 The per-account key uses `{user_id}` when the identifier resolves to a user, and the hash otherwise. An account then has one bucket whether the email or the username is used, and the per-account key holds no email or username.
@@ -296,6 +298,8 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 | `TRASH_PURGE_INTERVAL` | todo | `1h` | Time between two purges of trash older than 30 days |
 | `RL_LOGIN_ACCT_PER_MIN` | auth | 5 | Login attempts per minute per account |
 | `RL_LOGIN_IP_PER_MIN` | auth | 20 | Login attempts per minute per IP address |
+| `RL_REGISTER_IP_PER_MIN` | auth | 10 | Registrations per minute per IP address |
+| `RL_REFRESH_IP_PER_MIN` | auth | 60 | Token refreshes per minute per IP address |
 | `RL_API_USER_RPS` | Both | 20 | API requests per second per user |
 | `RL_API_USER_BURST` | Both | 40 | API burst per user |
 

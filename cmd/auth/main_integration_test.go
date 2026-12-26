@@ -9,11 +9,14 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +31,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	authv1 "github.com/Ganesh-Chavhan96/todo-golang/internal/gen/auth/v1"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/authn"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/httpx"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/valkeyx"
 )
 
 const grpcToken = "integration-test-token-integration-test-token"
@@ -66,7 +72,7 @@ func freeAddr(t *testing.T) string {
 }
 
 // start runs the service until the test ends, and checks that it stops cleanly.
-func start(t *testing.T, valkeyAddr string) instance {
+func start(t *testing.T, valkeyAddr string, overrides ...string) instance {
 	t.Helper()
 	dir := t.TempDir()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
@@ -91,7 +97,13 @@ func start(t *testing.T, valkeyAddr string) instance {
 		"JWT_PRIVATE_KEY_FILE": keyFile,
 		"INTERNAL_GRPC_TOKEN":  grpcToken,
 		// Other runs share the bucket of 127.0.0.1.
-		"RL_LOGIN_IP_PER_MIN": "1000000",
+		"RL_LOGIN_IP_PER_MIN":    "1000000",
+		"RL_REGISTER_IP_PER_MIN": "1000000",
+		"RL_REFRESH_IP_PER_MIN":  "1000000",
+	}
+
+	for i := 0; i+1 < len(overrides); i += 2 {
+		vars[overrides[i]] = overrides[i+1]
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -249,6 +261,107 @@ func TestService(t *testing.T) {
 	}
 	if got := resp.GetUser().GetId(); got != userID {
 		t.Errorf("GetUser ID = %q, want %q", got, userID)
+	}
+}
+
+// protectedBy is a handler behind the authentication of the todo service: it
+// verifies with the public key alone and reads the revocations in Valkey.
+func (in instance) protectedBy(t *testing.T) http.Handler {
+	t.Helper()
+	_, body := in.call(t, http.MethodGet, "/api/v1/auth/.well-known/jwks.json", "", nil, http.StatusOK)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set authn.JWKSet
+	if err := json.Unmarshal(raw, &set); err != nil || len(set.Keys) != 1 {
+		t.Fatalf("JWKS = %s, %v", raw, err)
+	}
+	public, err := base64.RawURLEncoding.DecodeString(set.Keys[0].X)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier, err := authn.NewVerifier(public, authn.VerifierOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vk, err := valkeyx.New(t.Context(), valkeyAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(vk.Close)
+	return authn.Middleware(verifier, authn.NewValkeyRevocations(vk), httpx.WriteError)(
+		http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+}
+
+func status200(t *testing.T, h http.Handler, access string) int {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.Header.Set("Authorization", "Bearer "+access)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w.Code
+}
+
+func TestPasswordChangeRevokesOtherSessions(t *testing.T) {
+	in := start(t, valkeyAddr())
+	elsewhere := in.protectedBy(t)
+	login := in.register(t)
+	signIn := func() (string, string) {
+		_, tokens := in.call(t, http.MethodPost, "/api/v1/auth/login", "", login, http.StatusOK)
+		return field(t, tokens, "access_token"), field(t, tokens, "refresh_token")
+	}
+	current, _ := signIn()
+	other, otherRefresh := signIn()
+	if got := status200(t, elsewhere, other); got != http.StatusOK {
+		t.Fatalf("before the change = %d", got)
+	}
+
+	in.call(t, http.MethodPost, "/api/v1/auth/me/password", current,
+		map[string]string{"current_password": login["password"], "new_password": rand.Text()}, http.StatusNoContent)
+
+	in.call(t, http.MethodGet, "/api/v1/auth/me", other, nil, http.StatusUnauthorized)
+	in.call(t, http.MethodPost, "/api/v1/auth/refresh", "",
+		map[string]string{"refresh_token": otherRefresh}, http.StatusUnauthorized)
+	in.call(t, http.MethodGet, "/api/v1/auth/me", current, nil, http.StatusOK)
+	if got := status200(t, elsewhere, other); got != http.StatusUnauthorized {
+		t.Errorf("another service, revoked session = %d, want 401", got)
+	}
+	if got := status200(t, elsewhere, current); got != http.StatusOK {
+		t.Errorf("another service, current session = %d, want 200", got)
+	}
+}
+
+func TestRegisterAndRefreshRateLimits(t *testing.T) {
+	in := start(t, valkeyAddr(),
+		"RL_REGISTER_IP_PER_MIN", "1", "RL_REFRESH_IP_PER_MIN", "1", "TRUSTED_PROXIES", "127.0.0.0/8")
+	// An address of its own, so that no other run has used its buckets.
+	var b [2]byte
+	_, _ = rand.Read(b[:])
+	address := fmt.Sprintf("10.%d.%d.1", b[0], b[1])
+	post := func(path, body string) (int, string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, in.url+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", address)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, resp.Header.Get("Retry-After")
+	}
+
+	for _, path := range []string{"/api/v1/auth/register", "/api/v1/auth/refresh"} {
+		if got, _ := post(path, "{}"); got != http.StatusBadRequest {
+			t.Errorf("%s first = %d, want 400", path, got)
+		}
+		got, retryAfter := post(path, "{}")
+		if got != http.StatusTooManyRequests || retryAfter == "" {
+			t.Errorf("%s second = %d, Retry-After %q", path, got, retryAfter)
+		}
 	}
 }
 
