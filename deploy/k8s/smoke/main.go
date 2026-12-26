@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -67,14 +68,14 @@ func (s *smoke) run(ctx context.Context) error {
 	if err := s.routes(ctx); err != nil {
 		return err
 	}
-	traceID, err := s.journey(ctx)
+	todoID, err := s.journey(ctx)
 	if err != nil {
 		return err
 	}
-	if err := eventually(ctx, time.Minute, func() error { return s.traced(ctx, traceID) }); err != nil {
+	if err := eventually(ctx, time.Minute, func() error { return s.traced(ctx, todoID) }); err != nil {
 		return err
 	}
-	fmt.Println("ok  Zipkin has trace", traceID)
+	fmt.Println("ok  Zipkin has the trace of the move")
 	// Prometheus scrapes every 15 s.
 	if err := eventually(ctx, time.Minute, func() error { return s.scraped(ctx) }); err != nil {
 		return err
@@ -111,7 +112,7 @@ func (s *smoke) routes(ctx context.Context) error {
 }
 
 // journey registers a user and takes a todo through a project. It returns the
-// trace ID of the last request.
+// ID of the todo.
 func (s *smoke) journey(ctx context.Context) (string, error) {
 	name := "smoke_" + randomHex(5)
 	password := randomHex(16)
@@ -160,11 +161,9 @@ func (s *smoke) journey(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	traceID := randomHex(16)
 	err = s.decode(ctx, request{
 		method: http.MethodPost, path: "/api/v1/todos/" + todo.ID + "/move", token: token, want: http.StatusOK,
-		body:        map[string]string{"status": "in_progress"},
-		traceparent: "00-" + traceID + "-" + randomHex(8) + "-01",
+		body: map[string]string{"status": "in_progress"},
 	}, &todo)
 	if err != nil {
 		return "", err
@@ -172,13 +171,25 @@ func (s *smoke) journey(ctx context.Context) (string, error) {
 	if todo.Status != "in_progress" {
 		return "", fmt.Errorf("the moved todo has status %q", todo.Status)
 	}
-	return traceID, nil
+	return todo.ID, nil
 }
 
-// traced checks that the spans of a request went through the collector.
-func (s *smoke) traced(ctx context.Context, traceID string) error {
-	_, err := s.proxy(ctx, "zipkin:9411", "api/v2/trace/"+traceID)
-	return err
+// traced checks that the spans of the move went through the collector. The
+// trace is found by its path, since todo doesn't take the trace ID of a client.
+func (s *smoke) traced(ctx context.Context, todoID string) error {
+	query := url.Values{"annotationQuery": {"url.path=/api/v1/todos/" + todoID + "/move"}}
+	body, err := s.proxy(ctx, "zipkin:9411", "api/v2/traces?"+query.Encode())
+	if err != nil {
+		return err
+	}
+	var traces []json.RawMessage
+	if err := json.Unmarshal(body, &traces); err != nil {
+		return fmt.Errorf("zipkin traces: %w", err)
+	}
+	if len(traces) == 0 {
+		return errors.New("zipkin has no trace of the move")
+	}
+	return nil
 }
 
 func (s *smoke) scraped(ctx context.Context) error {
@@ -210,19 +221,19 @@ func (s *smoke) scraped(ctx context.Context) error {
 // proxy reads from a service that the ingress doesn't expose, through the
 // Kubernetes API server.
 func (s *smoke) proxy(ctx context.Context, service, path string) ([]byte, error) {
-	url := "/api/v1/namespaces/todo/services/" + service + "/proxy/" + path
+	target := "/api/v1/namespaces/todo/services/" + service + "/proxy/" + path
 	// #nosec G204 -- the arguments come from the flags of the caller
-	out, err := exec.CommandContext(ctx, "kubectl", "--context", s.kubeContext, "get", "--raw", url).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "kubectl", "--context", s.kubeContext, "get", "--raw", target).CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("kubectl get --raw %s: %w: %s", url, err, bytes.TrimSpace(out))
+		return nil, fmt.Errorf("kubectl get --raw %s: %w: %s", target, err, bytes.TrimSpace(out))
 	}
 	return out, nil
 }
 
 type request struct {
-	method, path, token, traceparent string
-	body                             any
-	want                             int
+	method, path, token string
+	body                any
+	want                int
 }
 
 // call sends the request and returns the body, or an error if the status isn't
@@ -245,9 +256,6 @@ func (s *smoke) call(ctx context.Context, r request) ([]byte, error) {
 	}
 	if r.token != "" {
 		req.Header.Set("Authorization", "Bearer "+r.token)
-	}
-	if r.traceparent != "" {
-		req.Header.Set("Traceparent", r.traceparent)
 	}
 	resp, err := s.client.Do(req) // #nosec G704 -- the address is a flag of the caller
 	if err != nil {
