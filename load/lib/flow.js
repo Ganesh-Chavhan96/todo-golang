@@ -76,8 +76,9 @@ function refresh(s, kind) {
 // doesn't expire in use and the VUs don't all renew at once.
 function tokensOf(res) {
   const t = res.json();
-  const renewAt = Date.now() + t.expires_in * 1000 * (0.5 + Math.random() * 0.25);
-  return { token: t.access_token, refresh: t.refresh_token, renewAt };
+  const lifetime = t.expires_in * 1000;
+  const renewAt = Date.now() + lifetime * (0.5 + Math.random() * 0.25);
+  return { token: t.access_token, refresh: t.refresh_token, renewAt, expiresAt: Date.now() + lifetime };
 }
 
 // Starts a session of the user, and registers it first if it doesn't exist.
@@ -157,7 +158,7 @@ const forget = (list, id) => {
 // A pause of 5 to 10 seconds.
 const backoff = () => 5000 * (1 + Math.random());
 
-// Refreshes the session of the VU, which has no rate limit. It signs in again
+// Refreshes the session of the VU. It signs in again
 // only if the refresh token no longer works, for example because a response got
 // lost.
 function renew() {
@@ -187,9 +188,15 @@ function session(data) {
     const i = exec.vu.idInTest - 1;
     const user = data.users[i % data.users.length];
     // A VU without a session of setup signs in.
-    me = { ...(data.sessions[i] || { username: user.username, renewAt: 0 }), projects: user.projects };
+    me = { ...(data.sessions[i] || { username: user.username, renewAt: 0, expiresAt: 0 }), projects: user.projects };
   }
-  if (Date.now() >= me.renewAt && !renew()) me.renewAt = Date.now() + backoff();
+  for (let attempt = 0; attempt < 12 && Date.now() >= me.renewAt; attempt++) {
+    if (renew()) return;
+    // The token still works: try again in a later iteration. An expired one
+    // would only get 401, so wait, for example for the refresh limit.
+    if (Date.now() < me.expiresAt) me.renewAt = Date.now() + backoff();
+    else sleep(backoff() / 1000);
+  }
 }
 
 function call(method, path, name, body, opts) {

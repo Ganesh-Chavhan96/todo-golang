@@ -44,12 +44,12 @@ A VU that doesn't know a todo yet lists or creates one instead, so the real shar
 
 - **Per user** (20 requests per second): the pool is big enough to stay under it at the peak rate
 - **429 responses**: they aren't counted as failures. The `rate_limited` rate counts them, with its own threshold
-- **Register and login** (per IP address, and k6 has one): setup waits for `Retry-After`, at 20 logins a minute. The first run of a profile also registers its users
+- **Register, login and refresh** (per IP address, and k6 has one): 10, 20 and 60 a minute. Setup waits for `Retry-After`. The first run of a profile also registers its users
 - **No overrides**: load tests run with the default `RL_*` limits of the services
 
 ### Tokens
 
-Access tokens last 15 minutes. Each VU has its own session from setup, and refreshes it after 50% to 75% of that time, also when it starts late. Refresh has no rate limit. A VU signs in again only if its refresh token no longer works, and on 401 it renews and retries once, after a pause. Setup refreshes its own tokens, so it can take longer than 15 minutes.
+Access tokens last 15 minutes. Each VU has its own session from setup, and refreshes it after 50% to 75% of that time, also when it starts late. The VUs of a run are spread over time, about 20 refreshes a minute for 200 VUs, under the limit of 60. A VU that is refused keeps its token and tries again, or waits if the token has expired. A VU signs in again only if its refresh token no longer works, and on 401 it renews and retries once, after a pause. Setup refreshes its own tokens, so it can take longer than 15 minutes.
 
 The summary and Prometheus count `auth_refreshes`, `auth_relogins` and `auth_unauthorized` (API requests that got 401).
 
