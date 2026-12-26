@@ -216,7 +216,8 @@ In the table, `<x>` is a parameter. A step ending in `with:` or `:` takes a data
 | Then | `the subtasks of todo "<todo>" are in the order "<text>"` |
 | Then | `todo "<todo>" shows progress <n> of <n>` |
 | Then | `the feed eventually lists these events newest first:` |
-| Then | `the activity feed of project "<project>" eventually shows "<user>" a "<text>" event` |
+| Then | `the request returns status <n>` |
+| Then | `the newest event "<user>" sees in project "<project>" becomes "<text>" with "<text>" "<text>"` |
 | Then | `the first <n> responses are not rate limited` |
 | Then | `no response is rate limited` |
 | Then | `at least <n> responses succeed` |
