@@ -10,8 +10,8 @@ import (
 	"github.com/cucumber/godog"
 )
 
-// Events reach the feed through a queue, so these steps poll. The scenarios are
-// tagged @s6 until the events stage is merged.
+// Events reach the feed through a queue, so these steps poll. Under the load of
+// the whole suite the feed has been more than 20 s behind.
 func (w *world) activitySteps(sc *godog.ScenarioContext) {
 	sc.Step(`^"([^"]*)" requests the activity feed of project "([^"]*)"$`, func(name, project string) error {
 		return w.listOfProject(name, project, "/activity", "")
@@ -45,7 +45,7 @@ func (w *world) activitySteps(sc *godog.ScenarioContext) {
 }
 
 func (w *world) eventually(as *user, path string, done func([]item) bool) error {
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(time.Minute)
 	for {
 		events, err := w.listAll(as, path)
 		if err != nil {

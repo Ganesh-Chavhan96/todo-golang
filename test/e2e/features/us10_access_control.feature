@@ -38,9 +38,6 @@ Feature: Keep projects hidden from non-members
       | checks off the subtask "syntax"                              |
       | deletes the subtask "syntax"                                 |
       | requests the trash of project "Launch"                       |
-    @s6
-    Examples:
-      | action                                                       |
       | requests the activity feed of project "Launch"               |
 
   @AC-10.2

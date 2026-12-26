@@ -14,7 +14,7 @@ task test:e2e
 
 | Setting | Why |
 |---|---|
-| `RL_LOGIN_IP_PER_MIN=10000` | Every request comes from one address. The limits per account and per user keep their defaults, so those scenarios test the real values |
+| `RL_LOGIN_IP_PER_MIN`, `RL_REGISTER_IP_PER_MIN` and `RL_REFRESH_IP_PER_MIN` at `10000` | Every request comes from one address. The limits per account and per user keep their defaults, so those scenarios test the real values |
 | Ports `127.0.0.1:18081` and `18082` | `/healthz`, `/readyz` and `/metrics` aren't routed through Traefik |
 
 | Variable | Default |
@@ -22,7 +22,7 @@ task test:e2e
 | `E2E_BASE_URL` | `http://127.0.0.1:8080` |
 | `E2E_AUTH_OPS_URL` | `http://127.0.0.1:18081` |
 | `E2E_TODO_OPS_URL` | `http://127.0.0.1:18082` |
-| `E2E_TAGS` | `~@service-level && ~@s6` |
+| `E2E_TAGS` | `~@service-level` |
 | `E2E_FORMAT` | `progress` (`pretty` names every step) |
 
 The files have the `e2e` build tag, so `go test ./...` skips them.
@@ -33,11 +33,9 @@ Each scenario registers its own users. The suite adds a random suffix to every u
 
 ## Coverage
 
-An unfiltered run fails if an operation of [the OpenAPI files](../../api/openapi) got no successful response. The activity feed is excluded until the events stage is merged.
+An unfiltered run fails if an operation of [the OpenAPI files](../../api/openapi) got no successful response.
 
 ## Scenarios not run here
-
-`@s6` scenarios wait for the events stage: US-25 and the activity row of AC-10.1.
 
 `@service-level` scenarios need to move time, to stop Valkey or to use the normal limit per address. These tests cover them:
 

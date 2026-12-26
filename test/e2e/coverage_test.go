@@ -10,9 +10,6 @@ import (
 	"testing"
 )
 
-// notYet lists the operations whose scenarios are tagged @s6.
-var notYet = map[string]bool{"GET /api/v1/projects/{id}/activity": true}
-
 var parameter = regexp.MustCompile(`\\\{[a-z]+\\\}`)
 
 // checkCoverage fails for every operation of the OpenAPI files that no request
@@ -28,9 +25,6 @@ func checkCoverage(t *testing.T) {
 	for _, file := range []string{"../../api/openapi/auth.yaml", "../../api/openapi/todo.yaml"} {
 		for _, operation := range operations(t, file) {
 			total++
-			if notYet[operation] {
-				continue
-			}
 			pattern := regexp.MustCompile("^" + parameter.ReplaceAllString(regexp.QuoteMeta(operation), "[^/]+") + "$")
 			covered := false
 			for _, p := range paths {

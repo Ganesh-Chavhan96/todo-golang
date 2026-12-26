@@ -11,16 +11,12 @@ import (
 	"github.com/cucumber/godog"
 )
 
-const (
-	// serviceLevel scenarios need time control, fault injection or other limits
-	// than the stack has. Lower-level tests cover them, see README.md.
-	serviceLevel = "@service-level"
-	// s6 scenarios wait for the events stage.
-	s6 = "@s6"
-)
+// serviceLevel scenarios need time control, fault injection or other limits
+// than the stack has. Lower-level tests cover them, see README.md.
+const serviceLevel = "@service-level"
 
 func TestFeatures(t *testing.T) {
-	tags := env("E2E_TAGS", "~"+serviceLevel+" && ~"+s6)
+	tags := env("E2E_TAGS", "~"+serviceLevel)
 	logCounts(t)
 
 	suite := godog.TestSuite{
@@ -58,9 +54,8 @@ func logCounts(t *testing.T) {
 		}
 		return n
 	}
-	t.Logf("scenarios: %d run, %d skipped %s, %d %s",
-		count("~"+serviceLevel+" && ~"+s6),
-		count(s6+" && ~"+serviceLevel), s6,
+	t.Logf("scenarios: %d run, %d skipped %s",
+		count("~"+serviceLevel),
 		count(serviceLevel), serviceLevel)
 }
 
