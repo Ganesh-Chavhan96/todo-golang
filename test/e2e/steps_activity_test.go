@@ -4,7 +4,6 @@ package e2e_test
 
 import (
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/cucumber/godog"
@@ -17,16 +16,14 @@ func (w *world) activitySteps(sc *godog.ScenarioContext) {
 		return w.listOfProject(name, project, "/activity", "")
 	})
 	sc.Step(`^the feed eventually lists these events newest first:$`, w.feedLists)
-	sc.Step(`^the activity feed of project "([^"]*)" eventually shows "([^"]*)" a "([^"]*)" event$`,
-		func(project, name, kind string) error {
-			p, err := w.project(project)
-			if err != nil {
-				return err
-			}
-			return w.eventually(w.users[name], "/projects/"+p.id+"/activity", func(events []item) bool {
-				return slices.ContainsFunc(events, func(e item) bool { return e.Type == kind })
-			})
-		})
+	sc.Step(`^the request returns status (\d+)$`, func(status int) error {
+		if w.last == nil || w.last.status != status {
+			return fmt.Errorf("want status %d: %v", status, w.last)
+		}
+		return nil
+	})
+	sc.Step(`^the newest event "([^"]*)" sees in project "([^"]*)" becomes "([^"]*)" with "([^"]*)" "([^"]*)"$`,
+		w.newestEventBecomes)
 	sc.Step(`^the activity feed of project "([^"]*)" has caught up$`, func(project string) error {
 		p, err := w.project(project)
 		if err != nil {
@@ -45,20 +42,50 @@ func (w *world) activitySteps(sc *godog.ScenarioContext) {
 }
 
 func (w *world) eventually(as *user, path string, done func([]item) bool) error {
+	return poll(func() (bool, any, error) {
+		events, err := w.listAll(as, path)
+		return err == nil && done(events), events, err
+	})
+}
+
+// poll repeats check until it is done. seen is what the last check read.
+func poll(check func() (done bool, seen any, err error)) error {
 	deadline := time.Now().Add(time.Minute)
 	for {
-		events, err := w.listAll(as, path)
-		if err != nil {
+		done, seen, err := check()
+		if err != nil || done {
 			return err
 		}
-		if done(events) {
-			return nil
-		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the feed did not catch up: %v", events)
+			return fmt.Errorf("the feed did not catch up: %v", seen)
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+}
+
+// newestEventBecomes waits for the first event of the feed, which is ordered
+// newest first, to have this type and data. The type alone is not enough: while
+// the feed is behind, its newest event can be an earlier one of the same type.
+// A value that names a user stands for the ID of that user.
+func (w *world) newestEventBecomes(name, project, kind, field, value string) error {
+	p, err := w.project(project)
+	if err != nil {
+		return err
+	}
+	if u := w.users[value]; u != nil {
+		value = u.id
+	}
+	return poll(func() (bool, any, error) {
+		var feed struct {
+			Items []struct {
+				Type string
+				Data map[string]any
+			}
+		}
+		err := w.must(w.users[name], "GET", "/projects/"+p.id+"/activity", nil, &feed)
+		done := len(feed.Items) > 0 && feed.Items[0].Type == kind && feed.Items[0].Data[field] == value
+		return done, feed.Items, err
+	})
 }
 
 // feedLists expects the listed events in this order. The feed may have others

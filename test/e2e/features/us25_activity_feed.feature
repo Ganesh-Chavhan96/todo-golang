@@ -25,15 +25,16 @@ Feature: See project activity
   @AC-25.2
   Scenario Outline: Each kind of change is recorded
     When <change>
-    Then the activity feed of project "Launch" eventually shows "alice" a "<type>" event
+    Then the request returns status <status>
+    And the newest event "alice" sees in project "Launch" becomes "<type>" with "<field>" "<value>"
 
     Examples:
-      | change                                                       | type           |
-      | "alice" renames project "Launch" to "Launch" with description "New" | ProjectUpdated |
-      | "alice" invites "carol@example.com" to project "Launch"      | MemberInvited  |
-      | "bob" leaves project "Launch"                                | MemberLeft     |
-      | "alice" removes "bob" from project "Launch"                  | MemberRemoved  |
-      | "bob" creates a todo "Learn Go" in project "Launch"          | TodoCreated    |
+      | change                                                              | status | type           | field       | value    |
+      | "alice" renames project "Launch" to "Launch" with description "New" | 200    | ProjectUpdated | description | New      |
+      | "alice" invites "carol@example.com" to project "Launch"             | 201    | MemberInvited  | invitee_id  | carol    |
+      | "bob" leaves project "Launch"                                       | 204    | MemberLeft     | user_id     | bob      |
+      | "alice" removes "bob" from project "Launch"                         | 204    | MemberRemoved  | user_id     | bob      |
+      | "bob" creates a todo "Learn Go" in project "Launch"                 | 201    | TodoCreated    | title       | Learn Go |
 
   @AC-25.3
   Scenario: A collaborator can view the feed
