@@ -53,8 +53,20 @@ spec:
               value: valkey:6379
             - name: AUTH_GRPC_ADDR
               value: auth:9091
+            # The outbox relay and the activity consumer. ElasticMQ accepts any
+            # region and credentials, but the SDK needs them.
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ACCESS_KEY_ID
+              value: x
+            - name: AWS_SECRET_ACCESS_KEY
+              value: x
             - name: SQS_QUEUE_URL
               value: http://elasticmq:9324/000000000000/todo-events.fifo
+            - name: SQS_DLQ_URL
+              value: http://elasticmq:9324/000000000000/todo-events-dlq.fifo
+            - name: OUTBOX_POLL_INTERVAL
+              value: 1s
             - name: AWS_ENDPOINT_URL_SQS
               value: http://elasticmq:9324
             - name: JWT_PUBLIC_KEY_FILE
