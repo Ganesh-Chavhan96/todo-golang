@@ -84,7 +84,8 @@ func (w *world) newestEventBecomes(name, project, kind, field, value string) err
 		}
 		err := w.must(w.users[name], "GET", "/projects/"+p.id+"/activity", nil, &feed)
 		done := len(feed.Items) > 0 && feed.Items[0].Type == kind && feed.Items[0].Data[field] == value
-		return done, feed.Items, err
+		seen := fmt.Sprintf("want newest event %s with %s %q, newest seen %v", kind, field, value, feed.Items[:min(1, len(feed.Items))])
+		return done, seen, err
 	})
 }
 
