@@ -1,0 +1,15 @@
+# Lets k3d use the files of Compose without copies. Kustomize may include another
+# directory with a kustomization, but not single files outside its own.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+configMapGenerator:
+  - name: grafana-datasources
+    files:
+      - datasources.yaml
+  - name: grafana-dashboard-providers
+    files:
+      - dashboards.yaml
+  - name: grafana-dashboards
+    files:
+      - todo-golang.json

@@ -38,6 +38,11 @@ spec:
         - name: prometheus
           image: prom/prometheus:v3.17.0
           imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            # k6 pushes its metrics here, through a port forward.
+            - --web.enable-remote-write-receiver
           ports:
             - name: http
               containerPort: 9090

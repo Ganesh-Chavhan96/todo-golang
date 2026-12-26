@@ -97,6 +97,25 @@ tasks:
     cmds:
       - npx --yes @redocly/cli@2.98 lint api/openapi/*.yaml
 
+  load:smoke:
+    desc: Run the k6 smoke test against Compose (needs "task up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: smoke}
+
+  load:run:
+    desc: Run a k6 profile and send its metrics to Prometheus (PROFILE=smoke|load|stress|spike|soak|breakpoint)
+    dir: load
+    vars:
+      PROFILE: '{{.PROFILE | default "smoke"}}'
+      BASE_URL: '{{.BASE_URL | default "http://127.0.0.1:8080"}}'
+      PROM_URL: '{{.PROM_URL | default "http://127.0.0.1:9090"}}'
+    env:
+      K6_PROMETHEUS_RW_SERVER_URL: '{{.PROM_URL}}/api/v1/write'
+      K6_PROMETHEUS_RW_TREND_STATS: p(50),p(95),p(99),max
+    cmds:
+      - k6 run -o experimental-prometheus-rw -e PROFILE={{.PROFILE}} -e BASE_URL={{.BASE_URL}} {{.CLI_ARGS}} main.js
+
   k3d:up:
     desc: Deploy the app to a local k3d cluster (creates the cluster if needed)
     cmds:
@@ -129,6 +148,12 @@ tasks:
     desc: Open Prometheus of k3d at http://127.0.0.1:19090 until Ctrl+C
     cmds:
       - '{{.KUBECTL}} port-forward service/prometheus 19090:9090'
+
+  k3d:grafana:
+    desc: Open Grafana of k3d at http://127.0.0.1:13000 until Ctrl+C
+    cmds:
+      - '{{.KUBECTL}} rollout status deployment/grafana --timeout=300s'
+      - '{{.KUBECTL}} port-forward service/grafana 13000:3000'
 
   k3d:secret-files:
     internal: true

@@ -1,5 +1,7 @@
-# Grafana is added here by S10: its Deployment, Service, data source and a
-# NetworkPolicy that lets it reach prometheus:9090. Then list the component in
-# overlays/k3d/kustomization.yaml.
+# Grafana, with the data sources and dashboard of deploy/compose/grafana.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
+
+resources:
+  - ../../../compose/grafana
+  - grafana.yaml

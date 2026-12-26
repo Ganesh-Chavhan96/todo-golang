@@ -18,6 +18,7 @@ The whole app on a local Kubernetes cluster: the same services as [Docker Compos
 | `task k3d:logs -- todo` | Follows the logs of a deployment (`auth` by default) |
 | `task k3d:zipkin` | Forwards Zipkin to <http://127.0.0.1:19411> until Ctrl+C |
 | `task k3d:prometheus` | Forwards Prometheus to <http://127.0.0.1:19090> until Ctrl+C |
+| `task k3d:grafana` | Forwards Grafana to <http://127.0.0.1:13000> until Ctrl+C |
 | `task k3d:down` | Deletes the cluster and all its data |
 
 The cluster is added to your kubeconfig as `k3d-todo-golang`. Your current context doesn't change, so pass `--context k3d-todo-golang -n todo` to kubectl.
@@ -33,6 +34,7 @@ The smoke check registers a user, signs in, creates and lists a project, and cre
 | <http://127.0.0.1:9080/api/v1> | REST API |
 | <http://127.0.0.1:19411> | Zipkin, with `task k3d:zipkin` |
 | <http://127.0.0.1:19090> | Prometheus, with `task k3d:prometheus` |
+| <http://127.0.0.1:13000> | Grafana, with `task k3d:grafana` |
 
 ## Architecture
 
@@ -51,6 +53,8 @@ flowchart LR
   otel --> zipkin
   prometheus --> auth
   prometheus --> todo
+  grafana --> prometheus
+  grafana --> zipkin
 ```
 
 | Path | Content |
@@ -58,7 +62,7 @@ flowchart LR
 | `k3d.yaml` | The cluster: one node, a pinned k3s image and the port |
 | `base/` | Deployments, services, volumes, configuration and NetworkPolicies |
 | `overlays/k3d/` | Ingress routes, `TRUSTED_PROXIES` and the NetworkPolicy of the ingress |
-| `components/grafana/` | Empty until S10 adds Grafana |
+| `components/grafana/` | Grafana and its NetworkPolicies. Its data sources and dashboard are in `deploy/compose/grafana`, which Compose uses too |
 | `smoke/` | The smoke check |
 
 ## Decisions
@@ -105,7 +109,7 @@ Traffic inside the cluster is plaintext, as noted in [grpc-auth.md](../../docs/d
 |---|---|---|
 | Address | `127.0.0.1:8080` | `127.0.0.1:9080` |
 | Traefik | Pinned image, file provider | The one of k3s, `IngressRoute` resources |
-| Published ports | Valkey, ElasticMQ, Zipkin and Prometheus too | The ingress only. Zipkin and Prometheus by port forward |
+| Published ports | Valkey, ElasticMQ, Zipkin, Prometheus and Grafana too | The ingress only. Zipkin, Prometheus and Grafana by port forward |
 | Secrets | `.env` and mounted files | Kubernetes Secrets built from the same files |
 | Health checks | `healthcheck` subcommand and tools in the images | Probes on `/healthz` and `/readyz`, or on the port |
 | Start order | `depends_on` | None. A pod isn't ready until its checks pass |
