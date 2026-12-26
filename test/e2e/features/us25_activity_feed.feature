@@ -1,4 +1,4 @@
-@US-25 @activity
+@US-25 @activity @s6
 Feature: See project activity
 
   As a project member

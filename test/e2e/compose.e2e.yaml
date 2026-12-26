@@ -1,0 +1,13 @@
+# Added to deploy/compose/compose.yaml by "task test:e2e".
+services:
+  auth:
+    environment:
+      # Every request of the suite comes from one address, and every scenario
+      # logs in its own users. The limit per account keeps its default.
+      RL_LOGIN_IP_PER_MIN: "10000"
+    # /healthz, /readyz and /metrics aren't routed through Traefik.
+    ports:
+      - 127.0.0.1:18081:8081
+  todo:
+    ports:
+      - 127.0.0.1:18082:8082

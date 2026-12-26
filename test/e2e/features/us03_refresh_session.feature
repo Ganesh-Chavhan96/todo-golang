@@ -31,7 +31,7 @@ Feature: Refresh a session
     And "alice" refreshes the second session
     Then the request succeeds
 
-  @AC-03.4 @time-control
+  @AC-03.4 @time-control @service-level
   Scenario: A refresh token expires after 7 days
     Given 8 days have passed
     When "alice" refreshes the session

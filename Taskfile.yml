@@ -63,6 +63,13 @@ tasks:
     cmds:
       - go test -count=1 -tags integration ./...
 
+  test:e2e:
+    desc: Run the end-to-end tests (needs "task up")
+    cmds:
+      # Recreates auth and todo with the settings of the tests, until the next "task up".
+      - '{{.COMPOSE}} -f test/e2e/compose.e2e.yaml up -d --wait auth todo'
+      - go test -count=1 -tags e2e ./test/e2e
+
   test:race:
     desc: Run the unit tests with the race detector in a Linux container
     cmds:

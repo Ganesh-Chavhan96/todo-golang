@@ -45,7 +45,7 @@ Feature: Invite a collaborator
     When "bob" invites "carol" to project "Launch"
     Then the request fails with status 403 and error code "forbidden"
 
-  @AC-11.6 @time-control
+  @AC-11.6 @time-control @service-level
   Scenario: A user can be invited again after an invitation expires
     Given "bob" has a pending invitation to project "Launch"
     And 8 days have passed
