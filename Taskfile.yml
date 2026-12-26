@@ -112,7 +112,8 @@ tasks:
       PROM_URL: '{{.PROM_URL | default "http://127.0.0.1:9090"}}'
     env:
       K6_PROMETHEUS_RW_SERVER_URL: '{{.PROM_URL}}/api/v1/write'
-      K6_PROMETHEUS_RW_TREND_STATS: p(50),p(95),p(99),max
+      # So that the dashboard can aggregate latency over labels, such as status.
+      K6_FEATURES: native-histograms
     cmds:
       - k6 run -o experimental-prometheus-rw -e PROFILE={{.PROFILE}} -e BASE_URL={{.BASE_URL}} {{.CLI_ARGS}} main.js
 

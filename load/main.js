@@ -14,7 +14,7 @@ export const options = {
 };
 
 export function setup() {
-  return prepare(profile.users);
+  return prepare(profile.users, profile.vus);
 }
 
 export default function (data) {
@@ -29,6 +29,8 @@ export function handleSummary(data) {
     const v = data.metrics[metric] && data.metrics[metric].values[stat];
     return v === undefined ? 'n/a' : Math.round(v * 10000) / 10000;
   };
+  // A counter that was never added to isn't in the data.
+  const count = (metric) => (data.metrics[metric] ? data.metrics[metric].values.count : 0);
   const failed = Object.entries(data.metrics)
     .flatMap(([name, m]) => Object.entries(m.thresholds || {}).filter(([, t]) => !t.ok).map(([expr]) => `${name}: ${expr}`));
   const lines = [
@@ -36,6 +38,7 @@ export function handleSummary(data) {
     `requests=${value('http_reqs', 'count')} rps=${value('http_reqs', 'rate')} dropped_iterations=${value('dropped_iterations', 'count')}`,
     `api p95=${value('http_req_duration{kind:api}', 'p(95)')}ms p99=${value('http_req_duration{kind:api}', 'p(99)')}ms`,
     `api failed=${value('http_req_failed{kind:api}', 'rate')} rate_limited=${value('rate_limited', 'rate')} conflicts=${value('conflicts', 'rate')}`,
+    `auth refreshes=${count('auth_refreshes')} relogins=${count('auth_relogins')} unauthorized=${count('auth_unauthorized')}`,
     `failed thresholds: ${failed.join('; ') || 'none'}`,
   ];
   return {

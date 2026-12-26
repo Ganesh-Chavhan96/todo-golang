@@ -1,10 +1,10 @@
 // The flow that every profile runs. One iteration sends one API request (plus a
-// sign-in when the access token is old), so the arrival rate of a profile is its
+// token refresh when the access token is old), so the arrival rate of a profile is its
 // request rate.
 import http from 'k6/http';
 import exec from 'k6/execution';
 import { check, sleep } from 'k6';
-import { Rate } from 'k6/metrics';
+import { Counter, Rate } from 'k6/metrics';
 
 const BASE = (__ENV.BASE_URL || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const API = `${BASE}/api/v1`;
@@ -16,6 +16,10 @@ const rateLimited = new Rate('rate_limited');
 // Share of the requests that lost a race with another VU: 409 for an old
 // version, or 404 for a todo or subtask that was just deleted.
 const conflicts = new Rate('conflicts');
+// How the VUs keep their tokens, and the API requests that got 401.
+const refreshes = new Counter('auth_refreshes');
+const relogins = new Counter('auth_relogins');
+const unauthorized = new Counter('auth_unauthorized');
 
 // 409 and 429 aren't failures: they are counted by the rates above.
 const EXPECTED = http.expectedStatuses(200, 201, 204, 409, 429);
@@ -60,7 +64,23 @@ function login(username, kind) {
   });
 }
 
-// Signs the user in, and registers it first if it doesn't exist.
+function refresh(s, kind) {
+  return send('POST', `${API}/auth/refresh`, '/auth/refresh', { refresh_token: s.refresh }, null, {
+    kind,
+    expected: http.expectedStatuses(200, 429),
+  });
+}
+
+// The tokens of a login or refresh response. They are renewed after 50% to 75%
+// of the lifetime of the access token (7.5 to 11 minutes of 15), so that it
+// doesn't expire in use and the VUs don't all renew at once.
+function tokensOf(res) {
+  const t = res.json();
+  const renewAt = Date.now() + t.expires_in * 1000 * (0.5 + Math.random() * 0.25);
+  return { token: t.access_token, refresh: t.refresh_token, renewAt };
+}
+
+// Starts a session of the user, and registers it first if it doesn't exist.
 function signIn(username) {
   let res = patiently(() => login(username, 'setup'));
   if (res.status === 401) {
@@ -68,7 +88,14 @@ function signIn(username) {
     must(patiently(() => send('POST', `${API}/auth/register`, '/auth/register', user, null, { kind: 'setup' })), 201, 409);
     res = patiently(() => login(username, 'setup'));
   }
-  return must(res, 200).json('access_token');
+  return { username, ...tokensOf(must(res, 200)) };
+}
+
+// The access token of a session of setup, which can take longer than a token
+// lasts.
+function fresh(s) {
+  if (Date.now() >= s.renewAt) Object.assign(s, tokensOf(must(patiently(() => refresh(s, 'setup')), 200)));
+  return s.token;
 }
 
 function ensureProject(owner, name) {
@@ -80,37 +107,39 @@ function ensureProject(owner, name) {
 }
 
 // Creates or reuses a pool of users. Every user owns a project, and the next
-// user of the pool is a collaborator in it.
-export function prepare(count) {
+// user of the pool is a collaborator in it. Then it starts one session for every
+// VU: a refresh token works only once, so VUs can't share one.
+export function prepare(count, vus) {
   const users = [];
-  for (let i = 0; i < count; i++) {
-    const username = `load_user_${i}`;
-    const token = signIn(username);
-    users.push({ username, token, at: Date.now() });
-  }
+  for (let i = 0; i < count; i++) users.push(signIn(`load_user_${i}`));
   for (let i = 0; i < count; i++) {
     const owner = users[i];
-    const project = ensureProject(owner.token, `load-${i}`);
+    const project = ensureProject(fresh(owner), `load-${i}`);
     owner.projects = (owner.projects || []).concat(project);
     if (count < 2) continue;
     const other = users[(i + 1) % count];
     const invite = must(patiently(() => send('POST', `${API}/projects/${project}/invitations`, '/projects/{id}/invitations',
-      { identifier: other.username }, owner.token, { kind: 'setup' })), 201, 409);
+      { identifier: other.username }, fresh(owner), { kind: 'setup' })), 201, 409);
     if (invite.status === 201) {
       must(patiently(() => send('POST', `${API}/invitations/${invite.json('id')}/accept`, '/invitations/{iid}/accept',
-        null, other.token, { kind: 'setup' })), 200);
+        null, fresh(other), { kind: 'setup' })), 200);
     }
     other.projects = (other.projects || []).concat(project);
   }
   const probe = patiently(() => send('GET', `${API}/projects/${users[0].projects[0]}/activity`, '/projects/{id}/activity',
-    null, users[0].token, { kind: 'setup', expected: http.expectedStatuses(200, 404, 405, 429) }));
-  return { users, activity: probe.status === 200 };
+    null, fresh(users[0]), { kind: 'setup', expected: http.expectedStatuses(200, 404, 405, 429) }));
+  // Session i belongs to user i % count.
+  const sessions = users.slice();
+  for (let i = count; i < vus; i++) sessions.push(signIn(users[i % count].username));
+  return { users, sessions, activity: probe.status === 200 };
 }
 
 // ---- The mix --------------------------------------------------------------
 
 // State of one VU: its own session, and the todos and subtasks it knows.
 let me = null;
+// No second try after a 401 before this time.
+let retryAt = 0;
 const todos = [];
 const subtasks = [];
 const KEEP = 50;
@@ -125,29 +154,56 @@ const forget = (list, id) => {
   if (i >= 0) list.splice(i, 1);
 };
 
-// Access tokens last 15 minutes. A VU signs in again after 7 to 12 minutes; the
-// spread keeps the sign-ins under the limit per IP address. Every sign-in starts
-// its own session, so VUs that share a user don't disturb each other.
-function session(data) {
-  if (!me) {
-    const user = data.users[(exec.vu.idInTest - 1) % data.users.length];
-    me = { ...user, renewAfter: (420 + Math.random() * 300) * 1000 };
-  }
-  if (Date.now() - me.at > me.renewAfter) {
-    const res = login(me.username, 'auth');
+// A pause of 5 to 10 seconds.
+const backoff = () => 5000 * (1 + Math.random());
+
+// Refreshes the session of the VU, which has no rate limit. It signs in again
+// only if the refresh token no longer works, for example because a response got
+// lost.
+function renew() {
+  if (me.refresh) {
+    const res = refresh(me, 'auth');
     rateLimited.add(res.status === 429);
     if (res.status === 200) {
-      me.token = res.json('access_token');
-      me.at = Date.now();
-    } else {
-      me.renewAfter += 15000;
+      Object.assign(me, tokensOf(res));
+      refreshes.add(1);
+      return true;
     }
+    if (res.status !== 401) return false;
+    me.refresh = null;
   }
-  return me;
+  const res = login(me.username, 'auth');
+  rateLimited.add(res.status === 429);
+  if (res.status !== 200) return false;
+  Object.assign(me, tokensOf(res));
+  relogins.add(1);
+  return true;
+}
+
+// Access tokens last 15 minutes. A VU takes its own session from setup and
+// renews it before the token expires, also when it starts late.
+function session(data) {
+  if (!me) {
+    const i = exec.vu.idInTest - 1;
+    const user = data.users[i % data.users.length];
+    // A VU without a session of setup signs in.
+    me = { ...(data.sessions[i] || { username: user.username, renewAt: 0 }), projects: user.projects };
+  }
+  if (Date.now() >= me.renewAt && !renew()) me.renewAt = Date.now() + backoff();
 }
 
 function call(method, path, name, body, opts) {
-  const res = send(method, `${API}${path}`, name, body, me.token, opts);
+  const request = () => send(method, `${API}${path}`, name, body, me.token, opts);
+  let res = request();
+  if (res.status === 401) {
+    unauthorized.add(1);
+    // Renews and tries once more, after a pause.
+    if (Date.now() >= retryAt) {
+      retryAt = Date.now() + backoff();
+      sleep(1 + Math.random());
+      if (renew()) res = request();
+    }
+  }
   rateLimited.add(res.status === 429);
   conflicts.add(res.status === 409 || res.status === 404);
   check(res, { 'status is expected': (r) => r.status < 400 || r.status === 404 || r.status === 409 || r.status === 429 });
@@ -223,6 +279,13 @@ const toggleSubtask = () => {
   if (res.status === 404) forget(subtasks, s.id);
 };
 
+const deleteSubtask = () => {
+  if (subtasks.length === 0) return createSubtask();
+  const s = pick(subtasks);
+  forget(subtasks, s.id);
+  return call('DELETE', `/subtasks/${s.id}`, '/subtasks/{sid}', null, stale);
+};
+
 // The weights add up to 100: about 65% reads and 35% writes.
 function mix(data) {
   return [
@@ -241,7 +304,8 @@ function mix(data) {
     [7, moveTodo],
     [5, deleteTodo],
     [3, createSubtask],
-    [3, toggleSubtask],
+    [2, toggleSubtask],
+    [1, deleteSubtask],
   ];
 }
 

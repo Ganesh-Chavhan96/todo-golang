@@ -24,7 +24,7 @@ Grafana of k3d is at <http://127.0.0.1:13000>.
 
 - **One flow**: every profile runs `lib/flow.js`. One iteration sends one API request, so the arrival rate is the request rate
 - **Open model**: arrival-rate executors keep sending at the set rate when the server slows down. If k6 runs out of VUs, it counts `dropped_iterations`
-- **Setup**: creates or reuses a pool of `load_user_N` accounts, one project each, with the next user as collaborator
+- **Setup**: creates or reuses a pool of `load_user_N` accounts, one project each, with the next user as collaborator. Then it signs in once for every VU, which takes about 10 minutes for 200 VUs
 - **Mix**: about 65% reads and 35% writes
 
 | Request | Share |
@@ -35,7 +35,8 @@ Grafana of k3d is at <http://127.0.0.1:13000>.
 | List subtasks | 6% |
 | Profile (`/auth/me`), members and activity feed (or invitations, if there is no feed) | 6% |
 | Create, patch, move and delete todos | 29% |
-| Create and toggle subtasks | 6% |
+| Create and toggle subtasks | 5% |
+| Delete a subtask | 1% |
 
 A VU that doesn't know a todo yet lists or creates one instead, so the real shares differ slightly at the start.
 
@@ -43,8 +44,14 @@ A VU that doesn't know a todo yet lists or creates one instead, so the real shar
 
 - **Per user** (20 requests per second): the pool is big enough to stay under it at the peak rate
 - **429 responses**: they aren't counted as failures. The `rate_limited` rate counts them, with its own threshold
-- **Register and login** (per IP address, and k6 has one): setup waits for `Retry-After`. The first run of a profile registers its users, which takes about 10 minutes for 100 users. Later runs only sign in, at 20 a minute
-- **Access tokens** (15 minutes): each VU signs in again after 7 to 12 minutes. That is why a run uses at most 200 VUs
+- **Register and login** (per IP address, and k6 has one): setup waits for `Retry-After`, at 20 logins a minute. The first run of a profile also registers its users
+- **No overrides**: load tests run with the default `RL_*` limits of the services
+
+### Tokens
+
+Access tokens last 15 minutes. Each VU has its own session from setup, and refreshes it after 50% to 75% of that time, also when it starts late. Refresh has no rate limit. A VU signs in again only if its refresh token no longer works, and on 401 it renews and retries once, after a pause. Setup refreshes its own tokens, so it can take longer than 15 minutes.
+
+The summary and Prometheus count `auth_refreshes`, `auth_relogins` and `auth_unauthorized` (API requests that got 401).
 
 ### Conflicts
 
@@ -94,4 +101,4 @@ Set the time range to the run. `Service` filters the HTTP and runtime panels.
 | Go runtime | Goroutines or heap that only grow point to a leak |
 | k6 | Latency as the client sees it. Dropped iterations mean that the target rate wasn't reached |
 
-The k6 p95, failure and 429 panels show values over the whole run so far, not over the last interval.
+The k6 panels count the API requests of the flow only. Failed is the share of requests with an unexpected status, rate limited the share with 429, and conflicts the share with 404 or 409. The p95 panel needs native histograms, which `task load:run` turns on.

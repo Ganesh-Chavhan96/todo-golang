@@ -7,8 +7,8 @@ const RATE = num('RATE', 200);
 const WARMUP = __ENV.WARMUP || '2m';
 const DURATION = __ENV.DURATION;
 
-// At most 200 VUs: each signs in again about every 10 minutes, and login is
-// limited to 20 a minute per IP address.
+// At most 200 VUs: setup signs in once for each, and login is limited to 20 a
+// minute per IP address.
 const vus = { preAllocatedVUs: 100, maxVUs: 200 };
 
 const constant = (rate, duration, more) => ({
@@ -31,16 +31,15 @@ const thresholds = {
 const profiles = {
   smoke: () => ({
     users: 2,
-    scenarios: { smoke: constant(10, DURATION || '1m', { preAllocatedVUs: 2, maxVUs: 10 }) },
+    scenarios: { smoke: constant(10, DURATION || '1m', { preAllocatedVUs: 2, maxVUs: 4 }) },
   }),
   // With the defaults: 200 requests per second for 84 minutes is 1,008,000
   // requests, after the warm-up.
   load: () => ({
     users: 40,
-    scenarios: {
-      warmup: ramping(10, [to(RATE, WARMUP)]),
-      load: constant(RATE, DURATION || '84m', { startTime: WARMUP }),
-    },
+    // The warm-up is a stage, not a scenario of its own, which would get its own
+    // VUs without a session.
+    scenarios: { load: ramping(10, [to(RATE, WARMUP), to(RATE, DURATION || '84m')]) },
   }),
   stress: () => ({
     users: 80,
@@ -62,10 +61,7 @@ const profiles = {
   }),
   soak: () => ({
     users: 40,
-    scenarios: {
-      warmup: ramping(10, [to(RATE / 2, WARMUP)]),
-      soak: constant(Math.round(RATE / 2), DURATION || '30m', { startTime: WARMUP }),
-    },
+    scenarios: { soak: ramping(10, [to(RATE / 2, WARMUP), to(RATE / 2, DURATION || '30m')]) },
   }),
   // Ramps until a threshold fails, which stops the run.
   breakpoint: () => ({
@@ -89,4 +85,6 @@ export const profile = {
   scenarios: chosen.scenarios,
   thresholds: chosen.thresholds || thresholds,
   users: num('USERS', chosen.users),
+  // One for every VU that k6 may start.
+  vus: Object.values(chosen.scenarios).reduce((n, s) => n + s.maxVUs, 0),
 };
