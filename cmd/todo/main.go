@@ -1,6 +1,8 @@
 // Command todo runs the todo service: the public REST API, which gets user
-// details from the auth service over gRPC. "todo healthcheck" checks a running
-// service.
+// details from the auth service over gRPC. It also publishes the outbox to the
+// queue and builds the activity feed from it. "todo healthcheck" checks a
+// running service, and "todo replay" publishes the sent events of the outbox
+// again.
 package main
 
 import (
@@ -14,6 +16,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/authn"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/config"
@@ -25,11 +28,14 @@ import (
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/otel"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/ratelimit"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/sqlitex"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/sqsx"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/valkeyx"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/authclient"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/consumer"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/endpoint"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/model"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/purge"
+	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/relay"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/service"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/store"
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/todo/store/migrations"
@@ -38,9 +44,6 @@ import (
 
 const (
 	serviceName = "todo"
-	// defaultHTTPAddr is for the health check, which doesn't load the
-	// configuration.
-	defaultHTTPAddr = ":8082"
 )
 
 func main() {
@@ -61,9 +64,11 @@ func run(ctx context.Context, args []string, getenv config.LookupFunc, stdout io
 	case len(args) == 0:
 		return serve(ctx, getenv, stdout)
 	case len(args) == 1 && args[0] == "healthcheck":
-		return ops.Healthcheck(ctx, getenv, defaultHTTPAddr)
+		return ops.Healthcheck(ctx, getenv, config.DefaultTodoHTTPAddr)
+	case len(args) == 1 && args[0] == "replay":
+		return replay(ctx, getenv, stdout)
 	}
-	return fmt.Errorf("unknown arguments %q; use no argument or healthcheck", args)
+	return fmt.Errorf("unknown arguments %q; use no argument, healthcheck or replay", args)
 }
 
 func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err error) {
@@ -123,6 +128,12 @@ func serve(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err
 		return err
 	}
 	defer stopPurger() // before db.Close
+	// The gauges that it registers have no context to inherit.
+	stopEvents, err := startEvents(ctx, cfg, logger, telemetry, db) //nolint:contextcheck
+	if err != nil {
+		return err
+	}
+	defer stopEvents() // after the requests have drained, and before db.Close
 
 	server := httpx.NewServer(cfg.HTTPAddr, handler)
 	server.ErrorLog = ops.ServerErrorLog(logger)
@@ -140,13 +151,91 @@ func startPurger(ctx context.Context, cfg config.Todo, logger *slog.Logger, db *
 	if err != nil {
 		return nil, err
 	}
+	return runInBackground(ctx, purger.Run), nil
+}
+
+// startEvents publishes the outbox and builds the activity feed in the
+// background. The returned function stops the relay and then the consumer, and
+// waits for each. They don't stop with ctx, so that they run while the requests
+// in flight finish. The consumer stops handling what it has received
+// SHUTDOWN_TIMEOUT after ctx is done, the deadline that the requests have too.
+func startEvents(ctx context.Context, cfg config.Todo, logger *slog.Logger, telemetry *otel.Telemetry,
+	db *sqlitex.DB,
+) (func(), error) {
+	queue, err := sqsx.New(ctx, sqsx.Options{Endpoint: cfg.SQSEndpointURL})
+	if err != nil {
+		return nil, err
+	}
+	st := store.New(db)
+	outbox, err := relay.New(relay.Config{ //nolint:contextcheck // as for build
+		Store: st, Sender: queue, QueueURL: cfg.SQSQueueURL, Interval: cfg.OutboxPollInterval,
+		Logger: logger, Meter: telemetry.Meter(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	detached := context.WithoutCancel(ctx)
+	drain, endDrain := context.WithCancel(detached)
+	feed, err := consumer.New(consumer.Config{ //nolint:contextcheck // as for build
+		Drain: drain,
+		Queue: queue, QueueURL: cfg.SQSQueueURL, DeadLetterURL: cfg.SQSDeadLetterURL, Projection: st,
+		Logger: logger, Meter: telemetry.Meter(),
+	})
+	if err != nil {
+		endDrain()
+		return nil, err
+	}
+	startDrain := func() { time.AfterFunc(cfg.ShutdownTimeout, endDrain) }
+	stopWatching := context.AfterFunc(ctx, startDrain)
+	stopRelay := runInBackground(detached, outbox.Run)
+	stopConsumer := runInBackground(detached, feed.Run)
+	return func() {
+		// If ctx isn't done, the server failed and the deadline starts now.
+		if stopWatching() {
+			startDrain()
+		}
+		stopRelay()
+		stopConsumer()
+		endDrain()
+	}, nil
+}
+
+// runInBackground runs run in the background. The returned function stops it and waits
+// until it has stopped.
+func runInBackground(ctx context.Context, run func(context.Context)) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Go(func() { purger.Run(ctx) })
+	wg.Go(func() { run(ctx) })
 	return func() {
 		cancel()
 		wg.Wait()
-	}, nil
+	}
+}
+
+// replay publishes the sent events that the outbox still has again, for the
+// consumer of the running service.
+func replay(ctx context.Context, getenv config.LookupFunc, stdout io.Writer) (err error) {
+	cfg, err := config.LoadTodo(getenv)
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	logger := log.New(cfg.LogLevel, cfg.LogFormat, stdout, serviceName)
+	db, err := sqlitex.Open(ctx, cfg.DBPath)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() { err = errors.Join(err, db.Close()) }()
+	queue, err := sqsx.New(ctx, sqsx.Options{Endpoint: cfg.SQSEndpointURL})
+	if err != nil {
+		return err
+	}
+	outbox, err := relay.New(relay.Config{Store: store.New(db), Sender: queue, QueueURL: cfg.SQSQueueURL, Logger: logger}) //nolint:contextcheck
+	if err != nil {
+		return err
+	}
+	n, err := outbox.Replay(ctx)
+	logger.Info("replayed events", "count", n)
+	return err
 }
 
 // build wires the service into its REST handler.
@@ -200,11 +289,17 @@ func build(cfg config.Todo, logger *slog.Logger, telemetry *otel.Telemetry, db *
 		return nil, err
 	}
 
+	activity, err := service.NewActivityService(service.ActivityDeps{Store: st, Projects: st, Cursor: codec})
+	if err != nil {
+		return nil, err
+	}
+
 	api, err := httptransport.NewHandler(endpoint.Endpoints{
 		Projects: endpoint.MakeProjectEndpoints(projects),
 		Todos:    endpoint.MakeTodoEndpoints(todos),
 		Subtasks: endpoint.MakeSubtaskEndpoints(subtasks),
 		Trash:    endpoint.MakeTrashEndpoints(trash),
+		Activity: endpoint.MakeActivityEndpoints(activity),
 	}, httptransport.Options{
 		Verifier:    verifier,
 		Revocations: authn.NewValkeyRevocations(vk),

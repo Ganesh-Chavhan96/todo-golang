@@ -30,6 +30,7 @@ func validEnv(overrides map[string]string) map[string]string {
 		"JWT_PRIVATE_KEY_FILE": "priv.pem",
 		"JWT_PUBLIC_KEY_FILE":  "pub.pem",
 		"SQS_QUEUE_URL":        "http://q/todo-events.fifo",
+		"AWS_ENDPOINT_URL_SQS": "http://q",
 	}
 	for k, v := range overrides {
 		env[k] = v
@@ -87,6 +88,10 @@ func TestLoadTodoDefaults(t *testing.T) {
 		JWTPublicKeyFile: "pub.pem",
 		AuthGRPCAddr:     "auth:9091",
 		SQSQueueURL:      "http://q/todo-events.fifo",
+		SQSEndpointURL:   "http://q",
+		SQSDeadLetterURL: "http://q/todo-events-dlq.fifo",
+
+		OutboxPollInterval: time.Second,
 
 		TrashPurgeInterval: time.Hour,
 	}
@@ -118,6 +123,8 @@ func TestLoadOverrides(t *testing.T) {
 		"JWT_PUBLIC_KEY_FILE":          "pub.pem",
 		"AUTH_GRPC_ADDR":               "a:3",
 		"SQS_QUEUE_URL":                "http://q/todo-events.fifo",
+		"SQS_DLQ_URL":                  "http://q/dead.fifo",
+		"OUTBOX_POLL_INTERVAL":         "2s",
 		"AWS_ENDPOINT_URL_SQS":         "http://q",
 		"TRASH_PURGE_INTERVAL":         "10m",
 		"CURSOR_HMAC_KEYS":             "v2:" + testKeyB + ", v1:" + base64.RawURLEncoding.EncodeToString(testKey),
@@ -153,6 +160,9 @@ func TestLoadOverrides(t *testing.T) {
 		AuthGRPCAddr:     "a:3",
 		SQSQueueURL:      "http://q/todo-events.fifo",
 		SQSEndpointURL:   "http://q",
+		SQSDeadLetterURL: "http://q/dead.fifo",
+
+		OutboxPollInterval: 2 * time.Second,
 
 		TrashPurgeInterval: 10 * time.Minute,
 	}

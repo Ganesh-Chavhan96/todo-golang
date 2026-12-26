@@ -118,9 +118,12 @@ Table outbox {
   traceparent text [null]
   created_at text [not null]
   sent_at text [null]
+  parked_at text [null, note: 'When the relay gave up on the row: the queue can never accept it']
+  park_reason text [null]
 
   indexes {
-    seq [name: 'idx_outbox_unsent', note: 'partial: WHERE sent_at IS NULL']
+    seq [name: 'idx_outbox_unsent', note: 'partial: WHERE sent_at IS NULL AND parked_at IS NULL']
+    seq [name: 'idx_outbox_parked', note: 'partial: WHERE parked_at IS NOT NULL']
     created_at [name: 'idx_outbox_created_at']
   }
 }

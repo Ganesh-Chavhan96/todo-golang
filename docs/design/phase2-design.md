@@ -111,7 +111,7 @@ The repo is one Go module.
 | `cmd/auth`, `cmd/todo` | Service entry points |
 | `internal/platform/` | Shared packages: `apperr`, `config`, `log`, `otel`, `httpx`, `health`, `cursor`, `ratelimit`, `sqlitex`, `valkeyx`, `authn` and `sqsx`. `httpx` covers request ID, recovery, timeouts and the access log |
 | `internal/auth/` | `transport/http`, `transport/grpc`, `endpoint`, `service`, `store` and `store/migrations` |
-| `internal/todo/` | `transport/http`, `endpoint`, `service`, `store`, `store/migrations`, `events`, `feed` and `purge`. `events` holds the outbox and relay, and `feed` holds the consumer |
+| `internal/todo/` | `transport/http`, `endpoint`, `service`, `store`, `store/migrations`, `events`, `relay`, `consumer` and `purge`. `events` writes the outbox, `relay` publishes it and `consumer` builds the activity feed |
 | `internal/gen/` | Generated code: oapi-codegen models and buf output. The generated proto code is committed, and the CI `proto` job checks it for drift |
 | `api/openapi/` | `auth.yaml` and `todo.yaml` |
 | `api/proto/auth/v1/` | `auth.proto` |
@@ -149,7 +149,7 @@ All IDs are UUIDv7 stored as text. All times are UTC in RFC 3339 format. The DBM
 | `invitations` | `id`, `project_id`, `inviter_id`, `invitee_id`, `status` (`pending`, `accepted`, `declined`, `cancelled` or `expired`), `expires_at`, `created_at`, `responded_at` | Partial unique index on (`project_id`, `invitee_id`) `WHERE status='pending'` |
 | `todos` | `id`, `project_id`, `title`, `description`, `status`, `priority`, `due_date` (nullable), `assignee_id` (nullable), `creator_id`, `position`, `version`, `created_at`, `updated_at`, `deleted_at`, `deleted_by`, `trashed_with_project` | |
 | `subtasks` | `id`, `todo_id`, `title`, `done`, `position`, `created_at`, `updated_at` | |
-| `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at` | `seq` is autoincrement. `event_id` is unique |
+| `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload` (JSON), `traceparent`, `created_at`, `sent_at`, `parked_at`, `park_reason` | `seq` is autoincrement. `event_id` is unique |
 | `activity` | `event_id`, `project_id`, `seq`, `type`, `actor_id`, `data` (JSON), `occurred_at` | Primary key `event_id`. Index on (`project_id`, `seq` desc) |
 
 ### Text fields
@@ -226,12 +226,24 @@ Metrics:
 | `http_request_duration_seconds` | `method`, `route` |
 | `ratelimit_fail_open_total` | `limiter` |
 | `authn_revocation_errors_total` | None |
+| `outbox_unsent` (gauge) | None |
+| `outbox_lag_seconds` (gauge): age of the oldest unsent event, or 0 | None |
+| `outbox_send_errors_total` | None |
+| `outbox_parked_total` | None |
+| `outbox_parked` (gauge) | None |
+| `events_consumed_total`, duplicates included | None |
+| `events_consume_failures_total` | None |
+| `sqs_dlq_messages` (gauge) | None |
 
-Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server. The services start while Valkey is down ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)): the client connects on a later command, `/readyz` returns 503 until Valkey answers, and the [fail policy](#fail-policy) applies.
+The last seven are of the todo service only. The gauges are read when `/metrics` is scraped, and a gauge is absent if its source (SQLite or SQS) can't be read.
+
+Readiness: `/readyz` checks SQLite and Valkey, with 1 s for each. If a check fails, it returns 503 `unavailable` with the failed names in `details`. It doesn't check the auth gRPC server, nor SQS: while SQS is down, writes still succeed and their events wait in the outbox, so only the activity feed lags. `outbox_lag_seconds` shows that. The services start while Valkey is down ([#59](https://github.com/Ganesh-Chavhan96/todo-golang/issues/59)): the client connects on a later command, `/readyz` returns 503 until Valkey answers, and the [fail policy](#fail-policy) applies.
 
 Logs redact attributes for passwords, tokens, secrets, `Authorization` headers, cookies and keys. The config types also log and print without their secrets (`String`, `GoString`, `LogValue`, and `json:"-"` on secret fields).
 
-Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. Outside logs, the full address is in the short-lived per-IP login rate limit key in Valkey and in the `client.address` and `network.peer.address` attributes of traces ([#78](https://github.com/Ganesh-Chavhan96/todo-golang/issues/78)). The error log of the HTTP server drops addresses.
+Logs mask client IP addresses ([#77](https://github.com/Ganesh-Chavhan96/todo-golang/issues/77)): IPv4 to /24 and IPv6 to /48. The `client.address` and `network.peer.address` attributes of traces are masked the same way ([#78](https://github.com/Ganesh-Chavhan96/todo-golang/issues/78)), and `client.address` follows the Client IP rule above, so a client can't spoof it. Outside logs and traces, the full address is kept only in the short-lived per-IP rate-limit keys (login, register, refresh) in Valkey. The error log of the HTTP server drops addresses.
+
+The REST APIs are public endpoints, so they don't trust a client's trace context: each request starts a new trace, with a span link to an inbound `traceparent`, and inbound `tracestate` and `baggage` are dropped. A client therefore can't pick trace IDs or the sampling decision, or pass baggage downstream.
 
 ### Cursor
 
@@ -272,6 +284,8 @@ What happens when Valkey can't be used:
 | Rate limits | Fail open, with a warning log and a metric |
 | Board cache | Bypassed |
 
+When SQS can't be used, the API stays up as well. The relay retries each project with a backoff of 1 s doubling to 1 min, and the consumer backs off from 1 s to 30 s.
+
 ### Configuration
 
 Services are configured through environment variables. The standard `OTEL_*` SDK variables also apply.
@@ -296,7 +310,10 @@ Services are configured through environment variables. The standard `OTEL_*` SDK
 | `INTERNAL_GRPC_TOKEN` | Both | None (required) | Service token, at least 43 characters; see [grpc-auth.md](grpc-auth.md) |
 | `INTERNAL_GRPC_TOKEN_PREVIOUS` | Both | None | The token being rotated out |
 | `SQS_QUEUE_URL` | todo | None (required) | URL of the events queue |
-| `AWS_ENDPOINT_URL_SQS` | todo | None | SQS endpoint |
+| `AWS_ENDPOINT_URL_SQS` | todo | None (required) | SQS endpoint |
+| `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | todo | None | Read by the AWS SDK. It needs them to sign requests, also to ElasticMQ, which accepts any value |
+| `SQS_DLQ_URL` | todo | The queue URL with `-dlq` before `.fifo` | Dead-letter queue, read for `sqs_dlq_messages` |
+| `OUTBOX_POLL_INTERVAL` | todo | `1s` | Time between two polls of the outbox |
 | `TRASH_PURGE_INTERVAL` | todo | `1h` | Time between two purges of trash older than 30 days |
 | `RL_LOGIN_ACCT_PER_MIN` | auth | 5 | Login attempts per minute per account |
 | `RL_LOGIN_IP_PER_MIN` | auth | 20 | Login attempts per minute per IP address |
@@ -327,10 +344,10 @@ Types:
 Delivery:
 
 - **Transactional outbox**: the change and its outbox row go in one transaction
-- **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only
+- **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only. An event that the queue can never accept is parked instead, so it blocks nothing ([Delivery](events.md#delivery))
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
 - **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
-- **Retention and replay**: outbox rows are kept for 7 days. `task events:replay` re-publishes them, and consumer deduplication makes duplicates safe
+- **Retention and replay**: sent outbox rows are deleted 7 days after they were created, and unsent and parked rows are kept. `task events:replay` re-publishes the sent and parked rows, and consumer deduplication makes duplicates safe. See [Replay](events.md#replay)
 - **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
 
 ## 6. Resolved open questions

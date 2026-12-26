@@ -6,4 +6,5 @@ type Endpoints struct {
 	Todos    TodoEndpoints
 	Subtasks SubtaskEndpoints
 	Trash    TrashEndpoints
+	Activity ActivityEndpoints
 }

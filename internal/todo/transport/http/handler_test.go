@@ -677,8 +677,6 @@ func TestUnknownRouteAndMethod(t *testing.T) {
 	f := newFixture(t)
 	for _, path := range []string{
 		"/nothing", "/healthz", "/metrics",
-		// A later stage.
-		projectPath + "/activity",
 	} {
 		wantError(t, f.authorized("GET", path, ""), 404, apperr.CodeNotFound)
 	}

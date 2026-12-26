@@ -15,7 +15,7 @@ The column definitions are in [auth.dbml](../../docs/design/schema/auth.dbml) an
 | todo | `invitations` | `id`, `project_id`, `inviter_id`, `invitee_id`, `status`, `expires_at`, `created_at`, `responded_at?` |
 | todo | `todos` | `id`, `project_id`, `title`, `description`, `status`, `priority`, `due_date?`, `assignee_id?`, `creator_id`, `position`, `version`, `created_at`, `updated_at`, `deleted_at?`, `deleted_by?`, `trashed_with_project` |
 | todo | `subtasks` | `id`, `todo_id`, `title`, `done`, `position`, `created_at`, `updated_at` |
-| todo | `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload`, `traceparent?`, `created_at`, `sent_at?` |
+| todo | `outbox` | `seq`, `event_id`, `project_id`, `type`, `payload`, `traceparent?`, `created_at`, `sent_at?`, `parked_at?`, `park_reason?` |
 | todo | `activity` | `event_id`, `project_id`, `seq`, `type`, `actor_id`, `data`, `occurred_at` |
 
 ## Differences DBML can't express
@@ -44,7 +44,7 @@ The column definitions are in [auth.dbml](../../docs/design/schema/auth.dbml) an
 | Trashed todos of a project | `idx_todos_trash` |
 | Trash purge | `idx_todos_purge`, `idx_projects_trash` |
 | Subtasks and their progress | `idx_subtasks_list` |
-| Unsent events; 7-day retention | `idx_outbox_unsent`; `idx_outbox_created_at` |
+| Unsent events; parked events; 7-day retention | `idx_outbox_unsent`; `idx_outbox_parked`; `idx_outbox_created_at` |
 | Activity feed | `idx_activity_feed` |
 | Refresh token family; cleanup | `idx_refresh_tokens_family_id`; `idx_refresh_tokens_expires_at` |
 

@@ -37,9 +37,6 @@ import (
 
 const (
 	serviceName = "auth"
-	// defaultHTTPAddr is for the health check, which doesn't load the
-	// configuration.
-	defaultHTTPAddr = ":8081"
 )
 
 func main() {
@@ -60,7 +57,7 @@ func run(ctx context.Context, args []string, getenv config.LookupFunc, stdout io
 	case len(args) == 0:
 		return serve(ctx, getenv, stdout)
 	case len(args) == 1 && args[0] == "healthcheck":
-		return ops.Healthcheck(ctx, getenv, defaultHTTPAddr)
+		return ops.Healthcheck(ctx, getenv, config.DefaultAuthHTTPAddr)
 	}
 	return fmt.Errorf("unknown arguments %q; use no argument or healthcheck", args)
 }

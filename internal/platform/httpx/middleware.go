@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Ganesh-Chavhan96/todo-golang/internal/platform/apperr"
@@ -61,7 +62,7 @@ func Chain(h http.Handler, cfg Config) (http.Handler, error) {
 		RequestID(),
 		Recover(cfg.Logger),
 		AccessLog(cfg.Logger, metrics, cfg.TrustedProxies),
-		Trace(),
+		Trace(cfg.TrustedProxies),
 		Deadline(cfg.Timeout),
 		Route(),
 	}
@@ -207,9 +208,26 @@ func AccessLog(base *slog.Logger, metrics *Metrics, trusted []netip.Prefix) Midd
 
 // Trace starts a server span for every request. It records no metrics; those
 // come from AccessLog.
-func Trace() Middleware {
-	return otelhttp.NewMiddleware("http.server",
-		otelhttp.WithMeterProvider(metricnoop.NewMeterProvider()))
+//
+// The service is a public endpoint, so it doesn't trust what a client sends
+// about its trace: the span starts a new trace with a link to an inbound
+// traceparent, and inbound baggage is dropped. The client and peer addresses on
+// the span are masked as in the logs, and X-Forwarded-For counts only from a
+// proxy in trusted.
+func Trace(trusted []netip.Prefix) Middleware {
+	traced := otelhttp.NewMiddleware("http.server",
+		otelhttp.WithMeterProvider(metricnoop.NewMeterProvider()),
+		otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }),
+		otelhttp.WithPropagators(propagation.TraceContext{}))
+	return func(next http.Handler) http.Handler {
+		return traced(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// These replace the unmasked values that otelhttp set.
+			trace.SpanFromContext(r.Context()).SetAttributes(
+				attribute.String("client.address", log.MaskIP(ResolveClientIP(r, trusted))),
+				attribute.String("network.peer.address", log.MaskIP(ResolveClientIP(r, nil))))
+			next.ServeHTTP(w, r)
+		}))
+	}
 }
 
 // Deadline cancels the context of a request after d. It doesn't interrupt a
