@@ -9,7 +9,7 @@ Feature: Behave safely when Valkey is unavailable
     Given "alice" is logged in
     And "alice" has a project "Launch"
 
-  @AC-27.1 @fault-injection
+  @AC-27.1 @fault-injection @service-level
   Scenario Outline: Revocation checks fail closed
     Given Valkey is unavailable
     When "alice" <action>
@@ -21,7 +21,7 @@ Feature: Behave safely when Valkey is unavailable
       | requests the project list |
       | requests project "Launch" |
 
-  @AC-27.2 @fault-injection
+  @AC-27.2 @fault-injection @service-level
   Scenario: Rate limits fail open
     Given Valkey is unavailable
     When a visitor sends 6 logins for identifier "alice" within one minute

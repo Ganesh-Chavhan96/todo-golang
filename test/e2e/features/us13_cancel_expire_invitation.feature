@@ -25,7 +25,7 @@ Feature: Cancel and expire invitations
     Then the request fails with status 409 and error code "conflict"
     And "bob" is not a member of project "Launch"
 
-  @AC-13.3 @time-control
+  @AC-13.3 @time-control @service-level
   Scenario: An invitation can't be accepted after 7 days
     Given 8 days have passed
     When "bob" logs in

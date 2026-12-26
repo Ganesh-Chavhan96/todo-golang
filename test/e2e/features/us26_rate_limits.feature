@@ -13,7 +13,7 @@ Feature: Limit request rates
     And the request fails with status 429 and error code "rate_limited"
     And the response has a "Retry-After" header
 
-  @AC-26.2
+  @AC-26.2 @service-level
   Scenario: The 21st login from one address within a minute is limited
     When a visitor sends 21 logins for different identifiers within one minute
     Then the first 20 responses are not rate limited

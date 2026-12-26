@@ -1,4 +1,4 @@
-@US-24 @trash @time-control
+@US-24 @trash @time-control @service-level
 Feature: Purge old trash
 
   As a project owner

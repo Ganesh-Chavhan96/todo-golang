@@ -36,7 +36,7 @@ Feature: Log in
     Then the request succeeds
     And the access token of "alice" verifies against the public signing keys
 
-  @AC-02.4 @time-control
+  @AC-02.4 @time-control @service-level
   Scenario: An access token expires after 15 minutes
     Given "alice" is logged in
     And 16 minutes have passed
