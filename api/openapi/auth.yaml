@@ -71,6 +71,13 @@ paths:
       responses:
         '201':
           description: The user was created. No tokens are issued, so sign in next.
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
           content:
             application/json:
               schema:
@@ -88,6 +95,8 @@ paths:
           $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/Internal'
         '503':
@@ -165,7 +174,7 @@ paths:
       summary: Rotate the refresh token
       description: |
         Returns a new token pair and invalidates the presented refresh token.
-        Presenting an already used refresh token revokes its whole token family.
+        Presenting an already used refresh token revokes its whole token family and its access tokens.
       security: []
       requestBody:
         required: true
@@ -178,6 +187,13 @@ paths:
       responses:
         '200':
           description: A new token pair
+          headers:
+            RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
           content:
             application/json:
               schema:
@@ -194,6 +210,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/Internal'
         '503':
@@ -205,9 +223,9 @@ paths:
       operationId: logout
       summary: Sign out
       description: |
-        Revokes the family of the refresh token and the access token used for this request.
-        An unknown, expired or already revoked refresh token, or one that belongs to another user,
-        is ignored and still returns 204.
+        Revokes the current session and the family of the refresh token, with the access tokens of both.
+        An unknown or expired refresh token, or one that belongs to another user, is ignored and
+        still returns 204.
       requestBody:
         required: true
         content:

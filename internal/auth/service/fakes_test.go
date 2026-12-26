@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -112,13 +113,27 @@ func (f *fakeStore) UpdateUser(_ context.Context, id string, p model.UserPatch, 
 	return u, nil
 }
 
-func (f *fakeStore) SetPasswordRevokeOthers(_ context.Context, userID, hash, keep string, now time.Time) error {
+func (f *fakeStore) SetPasswordRevokeOthers(ctx context.Context, userID, hash, keep string, now, since time.Time,
+	revoke func(context.Context, []string) error,
+) error {
 	if err := f.fail["SetPasswordRevokeOthers"]; err != nil {
 		return err
 	}
 	u, ok := f.users[userID]
 	if !ok {
 		return model.ErrNotFound
+	}
+	var families []string
+	for _, t := range f.tokens {
+		if t.UserID == userID && t.FamilyID != keep && !t.CreatedAt.Before(since) &&
+			!slices.Contains(families, t.FamilyID) {
+			families = append(families, t.FamilyID)
+		}
+	}
+	if len(families) > 0 {
+		if err := revoke(ctx, families); err != nil {
+			return err
+		}
 	}
 	u.PasswordHash, u.UpdatedAt = hash, now
 	f.users[userID] = u
@@ -184,8 +199,18 @@ func (f *fakeStore) revoke(now time.Time, match func(model.RefreshToken) bool) {
 }
 
 type fakeRevoker struct {
-	jtis []string
-	err  error
+	jtis     []string
+	sessions []string
+	ttl      time.Duration
+	err      error
+}
+
+func (f *fakeRevoker) RevokeSessions(_ context.Context, sessionIDs []string, ttl time.Duration) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.sessions, f.ttl = append(f.sessions, sessionIDs...), ttl
+	return nil
 }
 
 func (f *fakeRevoker) Revoke(_ context.Context, jti string, _ time.Time) error {

@@ -69,6 +69,8 @@ func TestLoadAuthDefaults(t *testing.T) {
 		RefreshTokenTTL:   168 * time.Hour,
 		LoginAcctPerMin:   5,
 		LoginIPPerMin:     20,
+		RegisterIPPerMin:  10,
+		RefreshIPPerMin:   60,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -113,6 +115,8 @@ func TestLoadOverrides(t *testing.T) {
 		"RL_API_USER_BURST":            "2",
 		"RL_LOGIN_ACCT_PER_MIN":        "3",
 		"RL_LOGIN_IP_PER_MIN":          "4",
+		"RL_REGISTER_IP_PER_MIN":       "5",
+		"RL_REFRESH_IP_PER_MIN":        "6",
 		"ACCESS_TOKEN_TTL":             "1m",
 		"REFRESH_TOKEN_TTL":            "2h",
 		"JWT_PRIVATE_KEY_FILE":         "priv.pem",
@@ -138,6 +142,7 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	wantAuth := Auth{
 		Common: common, GRPCAddr: ":2", JWTPrivateKeyFile: "priv.pem", LoginAcctPerMin: 3, LoginIPPerMin: 4,
+		RegisterIPPerMin: 5, RefreshIPPerMin: 6,
 		AccessTokenTTL: time.Minute, RefreshTokenTTL: 2 * time.Hour,
 	}
 	if !reflect.DeepEqual(auth, wantAuth) {
@@ -203,7 +208,9 @@ func TestLoadInvalid(t *testing.T) {
 }
 
 func TestLoadAuthInvalid(t *testing.T) {
-	for _, name := range []string{"RL_LOGIN_ACCT_PER_MIN", "RL_LOGIN_IP_PER_MIN"} {
+	for _, name := range []string{
+		"RL_LOGIN_ACCT_PER_MIN", "RL_LOGIN_IP_PER_MIN", "RL_REGISTER_IP_PER_MIN", "RL_REFRESH_IP_PER_MIN",
+	} {
 		_, err := LoadAuth(lookupIn(validEnv(map[string]string{name: "-1"})))
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("error = %v, want one about %s", err, name)

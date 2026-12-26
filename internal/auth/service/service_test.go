@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -328,7 +329,7 @@ func TestLogout(t *testing.T) {
 	f.register(t, "ann@example.com", "ann")
 	f.register(t, "bob@example.com", "bob")
 	mine, p := f.login(t, "ann")
-	second, _ := f.login(t, "ann")
+	second, sp := f.login(t, "ann")
 	third, _ := f.login(t, "ann")
 	foreign, _ := f.login(t, "bob")
 
@@ -340,6 +341,9 @@ func TestLogout(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.revoker.jtis, []string{p.JTI}) {
 		t.Errorf("revoked jtis = %v", f.revoker.jtis)
+	}
+	if !reflect.DeepEqual(f.revoker.sessions, []string{sp.SessionID, p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
+		t.Errorf("revoked sessions = %v for %v", f.revoker.sessions, f.revoker.ttl)
 	}
 
 	for _, token := range []string{foreign.RefreshToken, "unknown", ""} {
@@ -376,6 +380,59 @@ func TestLogout(t *testing.T) {
 		delete(f.store.fail, method)
 		if len(f.revoker.jtis) != 0 {
 			t.Errorf("%s: the access token was revoked, so a retry would be refused", method)
+		}
+	}
+}
+
+func TestLogoutRetryRevokesOtherSession(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, p := f.login(t, "ann")
+	other, op := f.login(t, "ann")
+
+	f.revoker.err = errDB
+	wantCode(t, f.svc.Logout(t.Context(), p, other.RefreshToken), apperr.CodeUnavailable)
+	if !f.revoked(other.RefreshToken) {
+		t.Fatal("want the family of the token revoked in the store")
+	}
+	f.revoker.err = nil
+
+	if err := f.svc.Logout(t.Context(), p, other.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.revoker.sessions, []string{op.SessionID, p.SessionID}) {
+		t.Errorf("revoked sessions = %v", f.revoker.sessions)
+	}
+}
+
+func TestRefreshReuseRevokesSession(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	old, p := f.login(t, "ann")
+	if _, err := f.svc.Refresh(t.Context(), old.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.revoker.sessions) != 0 {
+		t.Fatalf("a rotation revoked %v", f.revoker.sessions)
+	}
+
+	_, err := f.svc.Refresh(t.Context(), old.RefreshToken)
+	wantCode(t, err, apperr.CodeUnauthenticated)
+	if !reflect.DeepEqual(f.revoker.sessions, []string{p.SessionID}) || f.revoker.ttl != f.svc.signer.MaxAge() {
+		t.Errorf("revoked sessions = %v for %v", f.revoker.sessions, f.revoker.ttl)
+	}
+
+	// A failure is logged, and the answer stays 401.
+	for _, fail := range []func(){
+		func() { f.revoker.err = errDB },
+		func() { f.revoker.err, f.store.fail["RefreshTokenByHash"] = nil, errDB },
+	} {
+		fail()
+		f.logs.Reset()
+		_, err = f.svc.Refresh(t.Context(), old.RefreshToken)
+		wantCode(t, err, apperr.CodeUnauthenticated)
+		if !strings.Contains(f.logs.String(), "level=ERROR") {
+			t.Errorf("logs = %s", f.logs)
 		}
 	}
 }
@@ -456,6 +513,45 @@ func TestChangePassword(t *testing.T) {
 	wantInternal(t, f.svc.ChangePassword(t.Context(), p, next, pw))
 	f.store.fail["UserByID"] = errDB
 	wantInternal(t, f.svc.ChangePassword(t.Context(), p, next, pw))
+}
+
+func TestChangePasswordRevokesOtherSessions(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, stale := f.login(t, "ann")
+	f.now = f.now.Add(time.Hour) // the access token of stale has long expired
+	_, p := f.login(t, "ann")
+	other, otherP := f.login(t, "ann")
+	_, loggedOut := f.login(t, "ann")
+	if err := f.svc.Logout(t.Context(), loggedOut, ""); err != nil {
+		t.Fatal(err)
+	}
+	const next = "another long password"
+
+	f.revoker.err = errDB
+	wantCode(t, f.svc.ChangePassword(t.Context(), p, pw, next), apperr.CodeUnavailable)
+	if f.revoked(other.RefreshToken) {
+		t.Error("a failed revocation changed the sessions")
+	}
+	f.login(t, "ann") // the old password still works
+	f.revoker.err, f.revoker.sessions = nil, nil
+
+	if err := f.svc.ChangePassword(t.Context(), p, pw, next); err != nil {
+		t.Fatal(err)
+	}
+	got := f.revoker.sessions
+	for _, sid := range []string{otherP.SessionID, loggedOut.SessionID} {
+		if !slices.Contains(got, sid) {
+			t.Errorf("session %s isn't revoked", sid)
+		}
+	}
+	if slices.Contains(got, p.SessionID) || slices.Contains(got, stale.SessionID) {
+		t.Errorf("revoked %q, which has the current or an expired session", got)
+	}
+	// The lifetime of the signer and the leeway of the verifier.
+	if f.revoker.ttl <= 30*time.Second {
+		t.Errorf("revocation TTL = %s", f.revoker.ttl)
+	}
 }
 
 func TestNoHashingSlot(t *testing.T) {
