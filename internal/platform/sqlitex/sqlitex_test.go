@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -106,12 +107,14 @@ func TestPragmas(t *testing.T) {
 	check("writer", writer, "foreign_keys", "1")
 	check("writer", writer, "busy_timeout", "5000")
 	check("writer", writer, "journal_mode", "wal")
+	check("writer", writer, "synchronous", "1") // NORMAL
 
-	if got := db.Read.Stats().MaxOpenConnections; got != 6 {
-		t.Errorf("reader connections = %d, want 6", got)
+	readConns := max(4, runtime.GOMAXPROCS(0))
+	if got := db.Read.Stats().MaxOpenConnections; got != readConns {
+		t.Errorf("reader connections = %d, want %d", got, readConns)
 	}
 	// All are held at once, so each is a different connection.
-	for _, reader := range hold(db.Read, 6) {
+	for _, reader := range hold(db.Read, readConns) {
 		check("reader", reader, "foreign_keys", "1")
 		check("reader", reader, "busy_timeout", "5000")
 		check("reader", reader, "query_only", "1")
@@ -212,6 +215,40 @@ func TestWithTx(t *testing.T) {
 	// Only the committed row is left, and the writer connection is free again.
 	if n := count(t, db.Write, "SELECT count(*) FROM t"); n != 1 {
 		t.Errorf("rows = %d, want 1", n)
+	}
+}
+
+// A transaction that waits for its turn must give up when its context is done,
+// and leave the writer usable.
+func TestWithTxQueue(t *testing.T) {
+	db := open(t, "queue.db")
+	held, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error)
+	go func() {
+		done <- sqlitex.WithTx(context.Background(), db.Write, func(*sql.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	err := sqlitex.WithTx(ctx, db.Write, func(*sql.Tx) error {
+		t.Error("ran while another transaction was open")
+		return nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want DeadlineExceeded", err)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error { return nil }); err != nil {
+		t.Error(err)
 	}
 }
 
