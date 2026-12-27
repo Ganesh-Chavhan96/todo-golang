@@ -1,0 +1,16 @@
+# Gitleaks runs in CI with its default rules.
+[extend]
+useDefault = true
+
+# The made-up example tokens of the auth OpenAPI spec, and their copies in the
+# types generated from it. Both the file and the exact value must match, so any
+# other token in these files is still reported.
+[[allowlists]]
+description = "Example tokens in the auth OpenAPI spec"
+condition = "AND"
+paths = ['''^api/openapi/auth\.yaml$''', '''^web/src/api/gen/auth\.ts$''']
+regexes = [
+  '''^eyJhbGciOiJFZERTQSIsImtpZCI6ImsxIn0\.eyJzdWIiOiJ1c2VyIn0\.(c2lnbmF0dXJl|bmV3c2lnbmF0dXJl)$''',
+  '''^dGhpcy1pcy1hbi1leGFtcGxlLXJlZnJlc2gtdG9rZW4$''',
+  '''^YW5vdGhlci1leGFtcGxlLXJlZnJlc2gtdG9rZW4tMDI$''',
+]

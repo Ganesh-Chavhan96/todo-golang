@@ -1,5 +1,5 @@
 # Image of the todo service. The build context is the repository root.
-FROM golang:1.27.2 AS build
+FROM golang:1.27.5 AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./

@@ -75,7 +75,8 @@ def parity(service, db):
     for (table,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"):
         sql[table] = {
             row[1]: (row[2], bool(row[3]) or bool(row[5]))
-            for row in db.execute(f"PRAGMA table_info({table})")
+            # table_xinfo, unlike table_info, also lists generated columns.
+            for row in db.execute(f"PRAGMA table_xinfo({table})")
         }
     check(dbml == sql, f"{service}: DBML and SQL tables, columns, types and nullability match")
     dbml_indexes = set(re.findall(r"name: '((?:idx|uq)_\w+)'", text))
@@ -176,9 +177,9 @@ PLANS = {
         ("board column", "idx_todos_board", True,
          "SELECT * FROM todos WHERE project_id=? AND status=? AND deleted_at IS NULL AND (position,id)>(?,?) "
          "ORDER BY position, id LIMIT 26"),
-        ("board, default sort", "idx_todos_position", True,
-         "SELECT * FROM todos WHERE project_id=? AND deleted_at IS NULL AND (position,id)>(?,?) "
-         "ORDER BY position, id LIMIT 26"),
+        ("board, default sort", "idx_todos_status_position", True,
+         "SELECT * FROM todos WHERE project_id=? AND deleted_at IS NULL AND (status_rank,position,id)>(?,?,?) "
+         "ORDER BY status_rank, position, id LIMIT 26"),
         ("todos by creation", "idx_todos_created", True,
          "SELECT * FROM todos WHERE project_id=? AND deleted_at IS NULL AND (created_at,id)>(?,?) "
          "ORDER BY created_at, id LIMIT 26"),
