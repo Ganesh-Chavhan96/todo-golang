@@ -411,22 +411,25 @@ jobs:
           push: false
           load: true
           tags: ci-scan:latest
-      # One cache entry per day. An older one is restored until today's exists.
-      # It stays outside the workspace, which can be a build context.
+      # At most one cache entry per day. An older one is restored until today's
+      # exists. It stays outside the workspace, which can be a build context.
       - name: Date of the vulnerability database
         id: date
         run: echo "today=$(date -u +%F)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: trivy-cache
         with:
           path: ${{ runner.temp }}/trivy/db
           key: trivy-db-${{ steps.date.outputs.today }}
           restore-keys: trivy-db-
       # Retries the mirror and the origin of the database. If all attempts fail,
-      # the restored database is used.
+      # the restored database is used, unless it is older than 7 days.
       - name: Download the vulnerability database
+        id: db
         run: |
           mkdir -p "$RUNNER_TEMP/trivy/db"
           db="$RUNNER_TEMP/trivy/db"
+          before=$(jq -r .DownloadedAt "$db/metadata.json" 2>/dev/null || true)
           downloaded=false
           for attempt in 1 2 3; do
             if docker run --rm -v "$RUNNER_TEMP/trivy:/cache" "$TRIVY_IMAGE" \
@@ -435,7 +438,7 @@ jobs:
               downloaded=true
               break
             fi
-            sleep $((attempt * 15))
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
           done
           # The container writes as root, and the cache is saved as the runner.
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/trivy"
@@ -446,6 +449,26 @@ jobs:
             fi
             echo "::warning::Could not download the Trivy database. Scanning with the cached one."
           fi
+          # jq -e accepts an empty string, and date reads it as today.
+          if ! updated=$(jq -er '.UpdatedAt | select(. != "")' "$db/metadata.json") ||
+            ! updated_at=$(date -d "$updated" +%s); then
+            echo "::error::The Trivy database has no valid UpdatedAt date."
+            exit 1
+          fi
+          if [ $(($(date +%s) - updated_at)) -gt $((7 * 86400)) ]; then
+            echo "::error::The Trivy database is older than 7 days (updated $updated)."
+            exit 1
+          fi
+          # Trivy also succeeds without downloading while the database is current.
+          after=$(jq -r .DownloadedAt "$db/metadata.json")
+          if [ "$downloaded" = true ] && [ "$after" != "$before" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.db.outputs.fresh == 'true' && steps.trivy-cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/trivy/db
+          key: trivy-db-${{ steps.date.outputs.today }}
       # Fails on HIGH and CRITICAL vulnerabilities that have a fix.
       - name: Scan the image
         run: |
@@ -522,17 +545,21 @@ jobs:
           key: kubeconform-schemas-${{ env.KUBERNETES_VERSION }}-${{ hashFiles('deploy/k8s/**') }}
           restore-keys: kubeconform-schemas-${{ env.KUBERNETES_VERSION }}-
       # IngressRoute and Middleware are Traefik resources, without a schema here.
-      # A cold cache downloads the schemas, so a failed run is tried again. The
-      # schemas that were already downloaded stay in the cache.
+      # A cold cache downloads the schemas, so a failed download is tried again.
+      # The schemas that were already downloaded stay in the cache.
       - name: Render and validate the manifests
         run: |
           kubectl kustomize deploy/k8s/overlays/k3d > rendered.yaml
           mkdir -p .kubeconform-cache
           for attempt in 1 2 3; do
-            if docker run -i --rm -v "$GITHUB_WORKSPACE/.kubeconform-cache:/cache" ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c \
-              -strict -summary -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -skip IngressRoute,Middleware < rendered.yaml; then
+            if output=$(docker run -i --rm -v "$GITHUB_WORKSPACE/.kubeconform-cache:/cache" ghcr.io/yannh/kubeconform:v0.7.0@sha256:85dbef6b4b312b99133decc9c6fc9495e9fc5f92293d4ff3b7e1b30f5611823c \
+              -strict -summary -cache /cache -kubernetes-version "$KUBERNETES_VERSION" -skip IngressRoute,Middleware < rendered.yaml 2>&1); then
+              echo "$output"
               exit 0
             fi
+            echo "$output"
+            # Invalid manifests fail at once.
+            grep -q 'failed downloading schema' <<< "$output" || exit 1
             if [ "$attempt" -lt 3 ]; then sleep $((attempt * 15)); fi
           done
           exit 1
