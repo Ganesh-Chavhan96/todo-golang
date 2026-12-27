@@ -120,6 +120,7 @@ func TestPragmas(t *testing.T) {
 		check("reader", reader, "busy_timeout", "5000")
 		check("reader", reader, "query_only", "1")
 		check("reader", reader, "journal_mode", "wal")
+		check("reader", reader, "synchronous", "1")
 	}
 }
 
@@ -412,6 +413,31 @@ func TestWithTxConcurrentWriters(t *testing.T) {
 	}
 }
 
+// waitForQueued returns once n calls of WithTx are blocked waiting for their
+// turn. The runtime reports a goroutine in the select state only after it has
+// joined the channel's queue, so no sleep is needed.
+func waitForQueued(t *testing.T, n int) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		queued := 0
+		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			header, frames, _ := strings.Cut(g, "\n")
+			if strings.Contains(header, "[select") && strings.Contains(frames, "platform/sqlitex.WithTx(") {
+				queued++
+			}
+		}
+		if queued == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queued transactions = %d, want %d", queued, n)
+		}
+		runtime.Gosched()
+	}
+}
+
 func TestWithTxStartsInCallOrder(t *testing.T) {
 	const waiters = 8
 	db := open(t, "order.db")
@@ -429,8 +455,7 @@ func TestWithTxStartsInCallOrder(t *testing.T) {
 				t.Error(err)
 			}
 		})
-		// Give this caller time to join the queue before the next one.
-		time.Sleep(50 * time.Millisecond)
+		waitForQueued(t, i+1)
 	}
 	release()
 	group.Wait()

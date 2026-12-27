@@ -55,7 +55,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	}
 	read, err := openPool(ctx, dsn(path, url.Values{
 		"mode":    {"ro"},
-		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "query_only(1)"},
+		"_pragma": {"busy_timeout(5000)", "synchronous(NORMAL)", "foreign_keys(1)", "query_only(1)"},
 	}), max(minReadConns, runtime.GOMAXPROCS(0)))
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open reader: %w", err), write.Close())
