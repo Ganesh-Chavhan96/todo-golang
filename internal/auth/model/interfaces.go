@@ -46,7 +46,8 @@ type Store interface {
 	// Before the commit it calls revoke with the families of the user, other
 	// than keepFamily, that got a token at or after issuedSince, revoked or not.
 	// It doesn't call it if there are none. If revoke fails, nothing is changed
-	// and the error matches the one of revoke.
+	// and the error matches the one of revoke. revoke runs inside the write
+	// transaction, so it must do no I/O: the caller does that after the commit.
 	SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepFamily string, now, issuedSince time.Time,
 		revoke func(ctx context.Context, familyIDs []string) error) error
 	// InsertRefreshToken stores the first token of a family. The caller sets ID,
@@ -145,8 +146,9 @@ type Service interface {
 	UpdateMe(ctx context.Context, userID string, in UpdateProfileInput) (User, error)
 	// ChangePassword sets the password and revokes all of the user's other
 	// refresh token families and the access tokens of those sessions, keeping
-	// the session of p. If the Valkey revocation write fails it returns
-	// unavailable and the password is unchanged, so it is safe to retry.
+	// the session of p. The access token revocation is written after the commit.
+	// If it still fails after retries it returns unavailable, but the password
+	// and family revocation stay committed: retry with next as current.
 	ChangePassword(ctx context.Context, p authn.Principal, current, next string) error
 	// JWKS returns the public keys that verify access tokens.
 	JWKS() authn.JWKSet

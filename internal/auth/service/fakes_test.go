@@ -13,6 +13,7 @@ import (
 // fakeStore is an in-memory model.Store. fail holds the error that the method
 // of that name returns.
 type fakeStore struct {
+	inTx   bool // while SetPasswordRevokeOthers is in its transaction
 	users  map[string]model.User
 	tokens map[string]model.RefreshToken // by hash
 	fail   map[string]error
@@ -131,6 +132,8 @@ func (f *fakeStore) SetPasswordRevokeOthers(ctx context.Context, userID, hash, k
 		}
 	}
 	if len(families) > 0 {
+		f.inTx = true
+		defer func() { f.inTx = false }()
 		if err := revoke(ctx, families); err != nil {
 			return err
 		}
@@ -203,9 +206,15 @@ type fakeRevoker struct {
 	sessions []string
 	ttl      time.Duration
 	err      error
+	calls    int    // of RevokeSessions
+	onCall   func() // runs at the start of RevokeSessions, if set
 }
 
 func (f *fakeRevoker) RevokeSessions(_ context.Context, sessionIDs []string, ttl time.Duration) error {
+	f.calls++
+	if f.onCall != nil {
+		f.onCall()
+	}
 	if f.err != nil {
 		return f.err
 	}
