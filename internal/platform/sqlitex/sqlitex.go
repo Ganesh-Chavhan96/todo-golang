@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"net/url"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -17,9 +19,17 @@ import (
 )
 
 const (
-	readConns  = 6
-	timeLayout = "2006-01-02T15:04:05.000000Z"
+	// minReadConns keeps reads from queueing behind each other on a host with
+	// few CPUs.
+	minReadConns = 4
+	timeLayout   = "2006-01-02T15:04:05.000000Z"
 )
+
+// writeQueues holds, for the writer of each open DB, the slot that WithTx takes.
+// Goroutines that block on a channel are served in the order they arrived, while
+// database/sql picks a random waiter for a free connection. Under load that
+// lets a write wait until its request times out.
+var writeQueues sync.Map // *sql.DB to chan struct{}
 
 // DB is one SQLite database. Send every write through Write.
 type DB struct {
@@ -29,11 +39,15 @@ type DB struct {
 
 // Open opens the database file at path, creating it if needed, in WAL mode.
 // The pragmas are part of the DSN, so every pooled connection gets them.
+//
+// The writer syncs at checkpoints only (synchronous=NORMAL), not at each commit:
+// a crash of the process loses nothing, but a power loss or a crash of the
+// operating system can lose the last commits. The database stays consistent.
 func Open(ctx context.Context, path string) (*DB, error) {
 	// The writer goes first: it creates the file and switches it to WAL, which
 	// a read-only connection can't do.
 	write, err := openPool(ctx, dsn(path, url.Values{
-		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "foreign_keys(1)"},
+		"_pragma": {"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(NORMAL)", "foreign_keys(1)"},
 		"_txlock": {"immediate"},
 	}), 1)
 	if err != nil {
@@ -41,11 +55,12 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	}
 	read, err := openPool(ctx, dsn(path, url.Values{
 		"mode":    {"ro"},
-		"_pragma": {"busy_timeout(5000)", "foreign_keys(1)", "query_only(1)"},
-	}), readConns)
+		"_pragma": {"busy_timeout(5000)", "synchronous(NORMAL)", "foreign_keys(1)", "query_only(1)"},
+	}), max(minReadConns, runtime.GOMAXPROCS(0)))
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("open reader: %w", err), write.Close())
 	}
+	writeQueues.Store(write, make(chan struct{}, 1))
 	return &DB{Write: write, Read: read}, nil
 }
 
@@ -71,13 +86,26 @@ func openPool(ctx context.Context, dataSource string, conns int) (*sql.DB, error
 
 // Close closes both pools.
 func (db *DB) Close() error {
+	writeQueues.Delete(db.Write)
 	// The writer goes last, so that it can checkpoint the WAL.
 	return errors.Join(db.Read.Close(), db.Write.Close())
 }
 
 // WithTx runs fn in a transaction, which is committed if fn returns nil and
-// rolled back if it returns an error or panics.
+// rolled back if it returns an error or panics. On the writer of a DB,
+// transactions start in the order of their calls, so fn must not call WithTx on
+// it again: the nested call blocks until its context ends, so it deadlocks if
+// that context has no deadline or cancellation.
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) (err error) {
+	if queue, ok := writeQueues.Load(db); ok {
+		slot := queue.(chan struct{})
+		select {
+		case slot <- struct{}{}:
+			defer func() { <-slot }()
+		case <-ctx.Done():
+			return fmt.Errorf("begin transaction: %w", ctx.Err())
+		}
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)

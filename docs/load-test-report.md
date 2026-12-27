@@ -84,6 +84,29 @@ _TBD: HTTP, events, Go runtime and k6 rows of the load run._
 - **Mitigation tried**:
 - **Effect** (before and after):
 
+## SQLite write path (S10-P)
+
+Go benchmarks on a temporary database, not a k6 run: 64 writers (create, update and move, each with its outbox insert), 16 readers, and the relay and the activity projection on the same database. A write fails after 5 s. Host: Windows 11, 14 logical CPUs, shared with other work, so single runs vary a lot.
+
+```
+go test -run '^$' -bench ConcurrentWrites -benchtime 2000x ./internal/todo/store/storebench/
+```
+
+Median of 3 runs. "Before" is `main` at 27e1f43. "After" is `synchronous=NORMAL`, a read pool of one connection per CPU (at least 4) and the write queue.
+
+| Build | Writes/s | p50 (ms) | p95 (ms) | p99 (ms) | Delivered/s | Events unsent when the writes ended | Failed writes |
+|---|---|---|---|---|---|---|---|
+| Before | 110 | 394 | 1,698 | 2,593 | 56 | 2,030 | 0 |
+| After | 82 | 588 | 1,486 | 1,775 | 81 | 18 | 0 |
+
+Run 1 of "Before" timed out while waiting for delivery to the activity feed.
+
+- The trade-off: request writes per second are lower and p50 is higher. p95 and p99 are lower, and more events per second reach the activity feed.
+- The write queue serves writes in arrival order, so the relay keeps up. That adds two commits for each write while requests run.
+- The S10-B k6 run decides whether to keep the queue.
+- A larger `cache_size`, `mmap_size` and `wal_autocheckpoint` made no clear difference and are not set.
+- One login costs one argon2id verification: about 170 ms of CPU time and 64 MiB (`go test -run '^$' -bench Verify -benchmem ./internal/auth/password/`). The parameters are unchanged.
+
 ## Conclusions
 
 _TBD_
