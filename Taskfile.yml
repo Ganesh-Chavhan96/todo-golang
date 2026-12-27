@@ -84,7 +84,7 @@ tasks:
         -v todo-golang-gomod:/go/pkg/mod
         -v todo-golang-gocache:/root/.cache/go-build
         -w /src -e CGO_ENABLED=1
-        golang:1.27 go test -race -count=1 ./...
+        golang:1.27.5 go test -race -count=1 ./...
 
   proto:
     desc: Lint the .proto files and generate code
