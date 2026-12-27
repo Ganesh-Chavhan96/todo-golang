@@ -71,7 +71,7 @@ go-kit's last release is v0.13.0 (2023), with no release since; the risk is acce
 Both services open their database this way.
 
 - **Durability:** with `synchronous=NORMAL`, SQLite syncs at checkpoints, not at each commit. A crash of the process loses nothing. A power loss or a crash of the operating system can lose the last commits, but doesn't corrupt the database. A lost commit may already have had effects outside it, such as a response to the client or an event that the relay published.
-- **Write queue:** `sqlitex.WithTx` starts transactions in the order of their calls. `database/sql` alone picks a random waiter for a free connection, which under load lets a request wait until it times out. A write whose context ends while it waits fails as before.
+- **Write queue:** `sqlitex.WithTx` starts transactions in the order of their calls. `database/sql` alone picks a random waiter for a free connection, which under load lets a request wait until it times out. A write whose context ends while it waits fails as before. Single statements run on the writer without `WithTx`, such as the token insert at login, don't join this queue.
 - **Background writes:** the relay and the activity consumer write one row per statement, outside the queue, and each has at most one write waiting. They therefore keep up under load, and delay a request by at most those statements.
 - **Busy timeout:** within a service there is only one writer, so `busy_timeout` matters only when another process writes, such as `todo replay`.
 - **Transactions:** write transactions begin immediately, so they never fail when they upgrade a read lock. They do no network work, except that a password change revokes the other sessions in Valkey before it commits.

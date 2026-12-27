@@ -94,7 +94,8 @@ func (db *DB) Close() error {
 // WithTx runs fn in a transaction, which is committed if fn returns nil and
 // rolled back if it returns an error or panics. On the writer of a DB,
 // transactions start in the order of their calls, so fn must not call WithTx on
-// it again.
+// it again: the nested call blocks until its context ends, so it deadlocks if
+// that context has no deadline or cancellation.
 func WithTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) (err error) {
 	if queue, ok := writeQueues.Load(db); ok {
 		slot := queue.(chan struct{})
