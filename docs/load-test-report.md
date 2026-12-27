@@ -86,32 +86,24 @@ _TBD: HTTP, events, Go runtime and k6 rows of the load run._
 
 ## SQLite write path (S10-P)
 
-Go benchmarks on a temporary database, not a k6 run: 64 writers (create, update and move, each with its outbox insert), 16 readers, and the relay and the activity projection on the same database. A write fails after 5 s. Host: Windows 11, 14 logical CPUs, shared with other work, so single runs vary a lot. The builds ran interleaved.
+Go benchmarks on a temporary database, not a k6 run: 64 writers (create, update and move, each with its outbox insert), 16 readers, and the relay and the activity projection on the same database. A write fails after 5 s. Host: Windows 11, 14 logical CPUs, shared with other work, so single runs vary a lot.
 
 ```
 go test -run '^$' -bench ConcurrentWrites -benchtime 2000x ./internal/todo/store/storebench/
 ```
 
-Median of the runs:
+Median of 3 runs. "Before" is `main` at 27e1f43. "After" is `synchronous=NORMAL`, a read pool of one connection per CPU (at least 4) and the write queue.
 
-| Build | Runs | Writes/s | p50 (ms) | p95 (ms) | p99 (ms) | Failed writes per run | Events unsent when the writes ended |
+| Build | Writes/s | p50 (ms) | p95 (ms) | p99 (ms) | Delivered/s | Events unsent when the writes ended | Failed writes |
 |---|---|---|---|---|---|---|---|
-| Before | 5 | 69 | 515 | 3,204 | 5,002 | 0–42 | About 2,000 |
-| `synchronous=NORMAL`, read pool per CPU | 6 | 127 | 323 | 1,562 | 2,514 | 0–225 | About 2,000 |
-| After: also the write queue | 6 | 94 | 612 | 1,287 | 1,864 | 0–90 | 6–144 |
+| Before | 110 | 394 | 1,698 | 2,593 | 56 | 2,030 | 0 |
+| After | 82 | 588 | 1,486 | 1,775 | 81 | 18 | 0 |
 
-Writes delivered to the activity feed per second, in the three rounds that measured it:
+Run 1 of "Before" timed out while waiting for delivery to the activity feed.
 
-| Build | Round 1 | Round 2 | Round 3 (busy host) |
-|---|---|---|---|
-| Before | 43 | 61 | Not done in 60 s |
-| `synchronous=NORMAL` | 114 | 131 | 20 |
-| Also read pool per CPU | 121 | 83 | 33 |
-| After: also the write queue | 126 | 30 | 66 |
-
-- `synchronous=NORMAL` gives most of the gain. It removes the sync of every commit.
-- A read pool sized to the CPUs, instead of 6 connections, made no difference that stands out from the noise.
-- The write queue serves writes in arrival order. It lowers p95 and p99 and lets the relay keep up, which adds two commits for each write while requests run. The price is a higher p50 and fewer request writes per second.
+- The trade-off: request writes per second are lower and p50 is higher. p95 and p99 are lower, and more events per second reach the activity feed.
+- The write queue serves writes in arrival order, so the relay keeps up. That adds two commits for each write while requests run.
+- The S10-B k6 run decides whether to keep the queue.
 - A larger `cache_size`, `mmap_size` and `wal_autocheckpoint` made no clear difference and are not set.
 - One login costs one argon2id verification: about 170 ms of CPU time and 64 MiB (`go test -run '^$' -bench Verify -benchmem ./internal/auth/password/`). The parameters are unchanged.
 
