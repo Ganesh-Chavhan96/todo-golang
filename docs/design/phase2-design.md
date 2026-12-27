@@ -372,6 +372,8 @@ Delivery:
 | Are name fields validated before or after trimming? | After. Project names, todo titles, subtask titles and `display_name` are trimmed first, the non-space rule and minimum and maximum lengths are checked on the trimmed value, and that value is stored |
 | What does the todo API return when its gRPC call to auth fails? | 503 `unavailable`, including when the call exceeds the 2 s deadline |
 
+**Password change and Valkey.** The `revoked:sid:{sid}` keys are written after the SQLite transaction commits, never inside it, because the single writer would make every other auth write wait on the network. The write is tried up to 3 times. If it still fails, the answer is 503 and an error is logged, but the new password and the revocation of the other refresh token families stay committed. The access tokens of those sessions then live until they expire, at most 15 minutes plus the 30 s leeway. The old password no longer works, so a retry must send the new password as the current one.
+
 ## 7. Queue emulator
 
 Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In k3d it runs as a plain Deployment plus a Service.

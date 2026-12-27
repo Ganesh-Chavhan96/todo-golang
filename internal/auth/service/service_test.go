@@ -528,13 +528,12 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	}
 	const next = "another long password"
 
-	f.revoker.err = errDB
-	wantCode(t, f.svc.ChangePassword(t.Context(), p, pw, next), apperr.CodeUnavailable)
-	if f.revoked(other.RefreshToken) {
-		t.Error("a failed revocation changed the sessions")
+	f.revoker.sessions, f.revoker.calls = nil, 0
+	f.revoker.onCall = func() {
+		if f.store.inTx {
+			t.Error("the revocation is written inside the transaction")
+		}
 	}
-	f.login(t, "ann") // the old password still works
-	f.revoker.err, f.revoker.sessions = nil, nil
 
 	if err := f.svc.ChangePassword(t.Context(), p, pw, next); err != nil {
 		t.Fatal(err)
@@ -548,9 +547,75 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	if slices.Contains(got, p.SessionID) || slices.Contains(got, stale.SessionID) {
 		t.Errorf("revoked %q, which has the current or an expired session", got)
 	}
+	if !f.revoked(other.RefreshToken) {
+		t.Error("the other refresh token family isn't revoked")
+	}
 	// The lifetime of the signer and the leeway of the verifier.
 	if f.revoker.ttl <= 30*time.Second {
 		t.Errorf("revocation TTL = %s", f.revoker.ttl)
+	}
+}
+
+func TestChangePasswordRevocationFails(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	mine, p := f.login(t, "ann")
+	other, _ := f.login(t, "ann")
+	const next = "another long password"
+	f.revoker.err = errDB
+
+	err := f.svc.ChangePassword(t.Context(), p, pw, next)
+	e := wantCode(t, err, apperr.CodeUnavailable)
+	if !errors.Is(e.Err, errDB) {
+		t.Errorf("cause = %v", e.Err)
+	}
+	if f.revoker.calls != revokeAttempts {
+		t.Errorf("tries = %d, want %d", f.revoker.calls, revokeAttempts)
+	}
+	if f.revoked(mine.RefreshToken) || !f.revoked(other.RefreshToken) {
+		t.Error("want the current session kept and the other revoked")
+	}
+	if _, _, err := f.svc.Login(t.Context(), model.LoginInput{Identifier: "ann", Password: next}); err != nil {
+		t.Errorf("the new password doesn't work: %v", err)
+	}
+	if !strings.Contains(f.logs.String(), "level=ERROR") {
+		t.Error("the failure isn't logged")
+	}
+}
+
+func TestChangePasswordRevocationRetries(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, p := f.login(t, "ann")
+	_, other := f.login(t, "ann")
+	f.revoker.err = errDB
+	f.revoker.onCall = func() {
+		if f.revoker.calls == revokeAttempts {
+			f.revoker.err = nil
+		}
+	}
+
+	if err := f.svc.ChangePassword(t.Context(), p, pw, "another long password"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.revoker.sessions, []string{other.SessionID}) {
+		t.Errorf("revoked %q", f.revoker.sessions)
+	}
+}
+
+func TestChangePasswordCancelStopsRetries(t *testing.T) {
+	f := newFixture(t)
+	f.register(t, "ann@example.com", "ann")
+	_, p := f.login(t, "ann")
+	f.login(t, "ann")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.revoker.err = errDB
+	f.revoker.onCall = cancel
+
+	wantCode(t, f.svc.ChangePassword(ctx, p, pw, "another long password"), apperr.CodeUnavailable)
+	if f.revoker.calls != 1 {
+		t.Errorf("tries = %d, want 1", f.revoker.calls)
 	}
 }
 

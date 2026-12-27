@@ -38,6 +38,11 @@ const (
 	// signingSlack covers the time between the creation of a refresh token
 	// record and the signing of the access token that goes with it.
 	signingSlack = time.Minute
+
+	// The tries of the revocation write after a password change, and the wait
+	// before the second one, which doubles for each later one.
+	revokeAttempts = 3
+	revokeBackoff  = 50 * time.Millisecond
 )
 
 // Deps is what a Service needs.
@@ -372,21 +377,47 @@ func (s *Service) ChangePassword(ctx context.Context, p authn.Principal, current
 	now := s.time()
 	// An older family has no access token that is still accepted.
 	since := now.Add(-s.signer.MaxAge() - signingSlack)
-	var revokeErr error
+	// The callback runs inside the write transaction, which every other write
+	// waits for, so it only takes note of the sessions.
+	var sessions []string
 	err = s.store.SetPasswordRevokeOthers(ctx, p.UserID, hash, p.SessionID, now, since,
-		func(ctx context.Context, familyIDs []string) error {
-			revokeErr = s.revoker.RevokeSessions(ctx, familyIDs, s.signer.MaxAge())
-			return revokeErr
+		func(_ context.Context, familyIDs []string) error {
+			sessions = familyIDs
+			return nil
 		})
-	if revokeErr != nil {
+	if err != nil {
+		return ownUserError("set password", err)
+	}
+	if len(sessions) == 0 {
+		return nil
+	}
+	// The password and the revoked families stay committed if this fails. The
+	// access tokens of those sessions then live until they expire.
+	if err := s.revokeChangedSessions(ctx, sessions); err != nil {
+		log.FromContext(ctx, s.logger).Error("revoke access tokens after a password change", "error", err.Error())
 		e := apperr.Unavailable("try again later")
 		e.Err = err
 		return e
 	}
-	if err != nil {
-		return ownUserError("set password", err)
-	}
 	return nil
+}
+
+// revokeChangedSessions writes the revocation of the sessions, trying up to
+// revokeAttempts times. The password is already committed, so a client that
+// hangs up doesn't stop the first try. It does stop the retries.
+func (s *Service) revokeChangedSessions(ctx context.Context, sessionIDs []string) error {
+	err := s.revoker.RevokeSessions(context.WithoutCancel(ctx), sessionIDs, s.signer.MaxAge())
+	wait := revokeBackoff
+	for attempt := 1; err != nil && attempt < revokeAttempts; attempt++ {
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(wait):
+		}
+		wait *= 2
+		err = s.revoker.RevokeSessions(ctx, sessionIDs, s.signer.MaxAge())
+	}
+	return err
 }
 
 // JWKS implements model.Service.
