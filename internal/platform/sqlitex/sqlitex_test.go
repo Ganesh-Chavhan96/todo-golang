@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -339,4 +340,197 @@ func TestWriterTxIsImmediate(t *testing.T) {
 	if _, err := other.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		t.Errorf("the lock is still held after rollback: %v", err)
 	}
+}
+
+// holdWriter runs a transaction that stays open until the returned function is
+// called, which waits for it to end.
+func holdWriter(t *testing.T, db *sql.DB) (release func()) {
+	t.Helper()
+	held, free := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- sqlitex.WithTx(context.Background(), db, func(*sql.Tx) error {
+			close(held)
+			<-free
+			return nil
+		})
+	}()
+	<-held
+	return func() {
+		close(free)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// writerIsFree fails, rather than hangs, if the writer's turn was not released.
+func writerIsFree(t *testing.T, db *sql.DB) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := sqlitex.WithTx(ctx, db, func(*sql.Tx) error { return nil }); err != nil {
+		t.Fatalf("the writer is not free: %v", err)
+	}
+}
+
+func TestWithTxConcurrentWriters(t *testing.T) {
+	const writers, writes = 50, 10
+	db := open(t, "concurrent.db")
+	if _, err := db.Write.ExecContext(t.Context(), "CREATE TABLE t (a INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	for range writers {
+		group.Go(func() {
+			for range writes {
+				err := sqlitex.WithTx(t.Context(), db.Write, func(tx *sql.Tx) error {
+					// A read before the write, which a deferred transaction
+					// could fail to upgrade.
+					var n int
+					if err := tx.QueryRowContext(t.Context(), "SELECT count(*) FROM t").Scan(&n); err != nil {
+						return err
+					}
+					_, err := tx.ExecContext(t.Context(), "INSERT INTO t VALUES (?)", n)
+					return err
+				})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+
+	const want = writers * writes
+	if n := count(t, db.Read, "SELECT count(*) FROM t"); n != want {
+		t.Errorf("rows = %d, want %d", n, want)
+	}
+	if n := count(t, db.Read, "SELECT count(DISTINCT a) FROM t"); n != want {
+		t.Errorf("distinct values = %d, want %d: transactions overlapped", n, want)
+	}
+}
+
+func TestWithTxStartsInCallOrder(t *testing.T) {
+	const waiters = 8
+	db := open(t, "order.db")
+	release := holdWriter(t, db.Write)
+
+	var group sync.WaitGroup
+	order := make(chan int, waiters)
+	for i := range waiters {
+		group.Go(func() {
+			err := sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error {
+				order <- i
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		})
+		// Give this caller time to join the queue before the next one.
+		time.Sleep(50 * time.Millisecond)
+	}
+	release()
+	group.Wait()
+	close(order)
+
+	var got []int
+	for i := range order {
+		got = append(got, i)
+	}
+	if len(got) != waiters || !slices.IsSorted(got) {
+		t.Errorf("start order = %v, want the call order", got)
+	}
+}
+
+func TestWithTxCancelledWaiterLeavesTheQueue(t *testing.T) {
+	db := open(t, "cancel.db")
+	release := holdWriter(t, db.Write)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelled := make(chan error, 1)
+	go func() {
+		cancelled <- sqlitex.WithTx(ctx, db.Write, func(*sql.Tx) error {
+			t.Error("the cancelled transaction ran")
+			return nil
+		})
+	}()
+	time.Sleep(50 * time.Millisecond)
+	// A second caller waits behind the one that gives up.
+	next := make(chan error, 1)
+	go func() {
+		next <- sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error { return nil })
+	}()
+	time.Sleep(50 * time.Millisecond)
+
+	cancel()
+	select {
+	case err := <-cancelled:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("error = %v, want Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled caller is still waiting")
+	}
+	release()
+	select {
+	case err := <-next:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the next writer is blocked")
+	}
+	writerIsFree(t, db.Write)
+}
+
+func TestWithTxReleasesTheWriter(t *testing.T) {
+	db := open(t, "release.db")
+
+	boom := errors.New("boom")
+	if err := sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error { return boom }); !errors.Is(err, boom) {
+		t.Errorf("error = %v, want boom", err)
+	}
+	writerIsFree(t, db.Write)
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("panic was swallowed")
+			}
+		}()
+		_ = sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error { panic("boom") })
+	}()
+	writerIsFree(t, db.Write)
+
+	// With a done context a call may take its turn and then fail to begin.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 100 {
+		err := sqlitex.WithTx(ctx, db.Write, func(*sql.Tx) error { return nil })
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want Canceled", err)
+		}
+	}
+	writerIsFree(t, db.Write)
+}
+
+// A nested call is not allowed. It can't get a turn, so it ends only when its
+// context does, and must leave the writer usable.
+func TestWithTxNestedEndsWithItsContext(t *testing.T) {
+	db := open(t, "nested.db")
+	err := sqlitex.WithTx(t.Context(), db.Write, func(*sql.Tx) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		return sqlitex.WithTx(ctx, db.Write, func(*sql.Tx) error {
+			t.Error("the nested transaction ran")
+			return nil
+		})
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want DeadlineExceeded", err)
+	}
+	writerIsFree(t, db.Write)
 }
