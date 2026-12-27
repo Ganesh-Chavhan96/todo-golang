@@ -1,6 +1,7 @@
 module github.com/Ganesh-Chavhan96/todo-golang
 
 go 1.27
+toolchain go1.27.5
 
 // npm packages can ship Go files.
 ignore ./web/node_modules
