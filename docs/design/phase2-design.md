@@ -74,15 +74,16 @@ Both services open their database this way.
 - **Write queue:** `sqlitex.WithTx` starts transactions in the order of their calls. `database/sql` alone picks a random waiter for a free connection, which under load lets a request wait until it times out. A write whose context ends while it waits fails as before. Single statements run on the writer without `WithTx`, such as the token insert at login, don't join this queue.
 - **Background writes:** the relay and the activity consumer write one row per statement, outside the queue, and each has at most one write waiting. They therefore keep up under load, and delay a request by at most those statements.
 - **Busy timeout:** within a service there is only one writer, so `busy_timeout` matters only when another process writes, such as `todo replay`.
-- **Transactions:** write transactions begin immediately, so they never fail when they upgrade a read lock. They do no network work, except that a password change revokes the other sessions in Valkey before it commits.
+- **Transactions:** write transactions begin immediately, so they never fail when they upgrade a read lock. They do no network work. A password change only collects the session IDs in its transaction, and revokes them in Valkey after the commit (see [Password change and Valkey](#6-resolved-open-questions)).
 
 ### Valkey
 
-Valkey holds 3 things:
+Valkey holds 2 things:
 
 - The revocation list
-- Token-bucket rate limits
-- A board read cache. Keys look like `board:{project}:v{n}`, where `n` is bumped on every project write, with a 60 s TTL
+- Token-bucket rate limits ([rate-limit.md](rate-limit.md))
+
+**Future work:** a board read cache is not implemented in v1; the board reads go straight to SQLite. The idea was keys like `board:{project}:v{n}`, where `n` is bumped on every project write, with a 60 s TTL.
 
 ### Queue
 
@@ -102,6 +103,7 @@ Valkey holds 3 things:
 - Traces: services → OTLP gRPC → OTel Collector → Zipkin. The Collector handles traces only
 - Metrics: each service serves `/metrics` with the OTel SDK Prometheus exporter, and Prometheus scrapes `auth:8081` and `todo:8082` directly
 - HTTP metrics use the label `code` for the status code. The metrics are listed in [HTTP conventions](#http-conventions)
+- Grafana has provisioned data sources (Prometheus and Zipkin) and a provisioned dashboard, in Compose and k3d, from the files in `deploy/compose/grafana`
 
 | Module | Version |
 |---|---|
@@ -127,15 +129,14 @@ The repo is one Go module.
 | `docs/design/` | `phase2-design.md`, `grpc-auth.md`, `schema/auth.dbml`, `schema/todo.dbml`, `rate-limit.md` and `events.md` |
 | `docs/stories/` | User stories |
 | `test/e2e` | godog tests |
-| `test/load` | k6 scripts |
+| `load/` | k6 scripts |
 | `test/spike` | Spikes. `gokitgrpc` is kept as a regression test |
-| `deploy/compose`, `deploy/k3d` | Docker Compose and k3d deployment |
+| `deploy/compose` | Docker Compose |
+| `deploy/k8s/base`, `deploy/k8s/overlays/k3d` | Kubernetes manifests (kustomize) and the k3d overlay |
 | `web/` | Frontend |
 | `.specify/` | Spec Kit |
 | `.github/workflows/` | CI |
 | `Taskfile.yml` | Task runner |
-
-Apart from this document, the files under `docs/design/` are written in later stages.
 
 ## 3. Data model
 
@@ -263,7 +264,7 @@ The REST APIs are public endpoints, so they don't trust a client's trace context
 
 ### Rate limits
 
-Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL_*` variables in [Configuration](#configuration).
+Rate limits use a token-bucket Lua script in Valkey. Limits are set with the `RL_*` variables in [Configuration](#configuration). Details are in [rate-limit.md](rate-limit.md).
 
 - A limited request gets 429 with `Retry-After`, which is at least 1 second (rounded up)
 - `RateLimit-*` headers are sent on every response the limiter evaluated, including errors. `RateLimit-Limit` is at least 1
@@ -290,7 +291,7 @@ What happens when Valkey can't be used:
 | Revocation writes on logout and password change | Fail closed (503) |
 | Revocation write on refresh token reuse | Fail open: still 401, with an error log. The family stays revoked in `auth.db` |
 | Rate limits | Fail open, with a warning log and a metric |
-| Board cache | Bypassed |
+| Board cache (future work, not in v1) | Bypassed |
 
 When SQS can't be used, the API stays up as well. The relay retries each project with a backoff of 1 s doubling to 1 min, and the consumer backs off from 1 s to 30 s.
 
@@ -349,12 +350,14 @@ Types:
 | Todos | `TodoCreated`, `TodoUpdated`, `TodoMoved`, `TodoAssigned`, `TodoTrashed`, `TodoRestored`, `TodoPurged` |
 | Subtasks | `SubtaskAdded`, `SubtaskUpdated`, `SubtaskToggled`, `SubtaskMoved`, `SubtaskDeleted` |
 
-Delivery:
+Delivery runs outbox → relay → SQS FIFO → consumer → activity feed:
 
 - **Transactional outbox**: the change and its outbox row go in one transaction
 - **Relay**: publishes in `seq` order, outside write transactions. A failed send blocks later events for that project only. An event that the queue can never accept is parked instead, so it blocks nothing ([Delivery](events.md#delivery))
+- **Escaping**: the relay escapes U+FFFE and U+FFFF in the message body as `\ufffe` and `\uffff`, because SQS rejects them and they decode to the same value
+- **Readiness**: SQS isn't in `/readyz`, so writes go on while it is down
 - **Consumer**: runs `INSERT ... ON CONFLICT(event_id) DO NOTHING`, then deletes the message. The feed is ordered by `seq`
-- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
+- **Tracing**: trace context goes in SQS message attributes through a custom `TextMapCarrier`, because otelaws only injects HTTP headers. The full output of the propagator (`traceparent`, `tracestate` and `baggage`) is sent, and it counts toward the limit of 10 message attributes in ElasticMQ. The relay continues the trace of the stored `traceparent` (only an inbound `traceparent` at the public REST API is linked rather than continued). The outbox row stores only `traceparent`, so `tracestate` and `baggage` are dropped across the relay, which is accepted
 - **Retention and replay**: sent outbox rows are deleted 7 days after they were created, and unsent and parked rows are kept. `task events:replay` re-publishes the sent and parked rows, and consumer deduplication makes duplicates safe. See [Replay](events.md#replay)
 - **Poison messages**: they go to the dead-letter queue, which can leave a gap in the order. That's accepted
 
@@ -426,7 +429,7 @@ Decided by the user: **ElasticMQ everywhere**, in Docker Compose, CI and k3d. In
 | S5-1 | Todos, move and filters |
 | S5-2 | Subtasks |
 | S5-3 | Trash and purge |
-| S5-4 | Board cache |
+| S5-4 | Board cache (future work, not implemented in v1) |
 | S6-1 | Outbox and relay |
 | S6-2 | Consumer, feed API and dead-letter queue |
 | S6-3 | Hardening |

@@ -16,7 +16,7 @@ Plans MUST follow the approved design in `docs/design/phase2-design.md` (includi
 
 ### 2. Layering and layout
 
-- Services MUST use go-kit layers: transport → endpoint → service → store. A layer MUST call only the next one; no layer is skipped.
+- Services MUST use go-kit layers: transport → endpoint → service → store. A layer MUST call only the next one; no layer is skipped. PR review MUST enforce this.
 - Business rules and authorization MUST live in the service layer. SQL MUST live in the store layer.
 - The repository MUST be one Go module with the official Go layout: `cmd/`, `internal/` and `api/`. Shared code MUST go in `internal/platform`.
 - Each service MUST own its own SQLite database. A service MUST NOT read another service's database.
@@ -71,9 +71,11 @@ Tests are required, not optional. This is a standing, explicit request for test 
 ## Process
 
 - Each issue MUST have its own branch, and commits MUST follow Conventional Commits.
-- `main` MUST change only through pull requests. This is a convention, because branch protection isn't available.
+- `main` MUST change only through pull requests. Branch protection enforces this: it requires the CI checks to pass and a linear history, and the repository allows squash merges only.
+- The names of the required checks include one per Dockerfile. A change that adds, renames or removes a Dockerfile MUST update the branch protection list.
 - Each PR MUST say `Closes #n`, and its title MUST be a conventional-commit title.
 - A PR MUST have reviewer approval and green CI before merge.
+- The reviewer MAY fix tiny problems in the same PR: at most about 10 changed lines in total, limited to docs, code comments, typos and small wording in user-facing strings. It MUST NOT change code logic, tests, CI or configuration, schemas or dependencies, and MUST record the fix in a PR comment.
 - Merges MUST be squash merges that use the PR title.
 - Spec Kit's specify, plan, tasks and implement steps map to spec, design, GitHub issues and developer PRs.
 
@@ -86,5 +88,6 @@ Tests are required, not optional. This is a standing, explicit request for test 
 - Spec Kit event hooks MUST stay disabled.
 - Amendment 1.0.1 (2026-12-23): bound plans to the approved design, because the constitution referenced only the requirements. Impact: plans are checked against the design; no templates changed.
 - Amendment 2.0.0 (2026-12-23): only end-user stories need a Gherkin `.feature` file, because developer-facing stories in spec work items have no running behavior to test black-box. Impact: such stories may be checked by scripts and lint; end-user stories are unchanged; no templates changed.
+- Amendment 2.1.0 (2026-12-28): recorded how the project runs (layering enforced in review, branch protection with required CI checks and squash merges, the reviewer tiny-fix rule), because the text still said branch protection wasn't available. Impact: process only; no templates changed.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-23
+**Version**: 2.1.0 | **Ratified**: 2026-12-23 | **Last amended**: 2026-12-28
