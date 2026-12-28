@@ -29,6 +29,12 @@ All ports are published on `127.0.0.1` only. Port `9091` (gRPC) is never publish
 
 The OTel Collector accepts OTLP on `otel-collector:4317` (gRPC) and `:4318` (HTTP) inside the Compose network.
 
+## Traces
+
+The collector samples whole traces before it sends them to Zipkin. `OTEL_TRACE_SAMPLE_PERCENT` sets the share to keep, 100 by default, and traces with an error are always kept. A trace shows up about 5 seconds after its first span. Metrics aren't sampled.
+
+Zipkin keeps up to 100,000 spans in memory and drops the oldest. It has a 512 MB heap and a 1 GB memory limit.
+
 ## App services
 
 ### Auth

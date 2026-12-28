@@ -5,10 +5,12 @@ k6 2.4 scripts that drive the API, and a Grafana dashboard that shows the client
 ## Quick start
 
 ```bash
-task up
+task load:up
 task load:smoke
-task load:run PROFILE=load
+task load:load
 ```
+
+Each profile has a task, `task load:<profile>`. [docs/load/RUNBOOK.md](../docs/load/RUNBOOK.md) has the full procedure, with the screenshots to take.
 
 Grafana is at <http://127.0.0.1:3000>. It needs no sign-in, and opens on the dashboard.
 
@@ -81,7 +83,7 @@ Keep `USERS` at least at the peak rate divided by 15.
 Measured on a laptop with Docker Desktop, before any tuning:
 
 - **Writes are the limit**: reads take about 10 ms, but every write waits for the single SQLite writer. At 50 rps the p95 was 215 ms and the p99 1.2 s. At 150 rps and more, the p95 was seconds and writes got 503 after 10 s. The results varied a lot between runs. Lower `RATE` for a run that has to pass, and expect the default `load` run to fail until writes get faster
-- **Zipkin runs out of memory** under load, because it keeps every trace in memory. It stops, and traces are lost. The metrics and the dashboard aren't affected. Restart it with `docker compose -f deploy/compose/compose.yaml restart zipkin`
+- **Zipkin keeps only the latest traces**: it holds up to 100,000 spans in memory and drops the oldest. `task load:up` samples 10% of the traces, plus those with errors. The metrics and the dashboard count every request
 
 ## Results
 
