@@ -109,11 +109,50 @@ tasks:
     cmds:
       - npx --yes @redocly/cli@2.98.0 lint api/openapi/*.yaml
 
+  load:up:
+    desc: Start the Compose stack for a load test, which keeps 10% of the traces
+    env:
+      # A value from the shell wins.
+      OTEL_TRACE_SAMPLE_PERCENT: '10'
+    # Not "task: up", which doesn't get the env of this task.
+    cmds:
+      - '{{.COMPOSE}} up -d --wait'
+
   load:smoke:
     desc: Run the k6 smoke test against Compose (needs "task up")
     cmds:
       - task: load:run
         vars: {PROFILE: smoke}
+
+  load:load:
+    desc: Run the k6 load profile (1,000,000 requests, about 97 min; needs "task load:up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: load}
+
+  load:stress:
+    desc: Run the k6 stress profile (about 30 min; needs "task load:up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: stress}
+
+  load:spike:
+    desc: Run the k6 spike profile (about 20 min; needs "task load:up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: spike}
+
+  load:soak:
+    desc: Run the k6 soak profile (about 45 min; needs "task load:up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: soak}
+
+  load:breakpoint:
+    desc: Run the k6 breakpoint profile (up to 20 min; needs "task load:up")
+    cmds:
+      - task: load:run
+        vars: {PROFILE: breakpoint}
 
   load:run:
     desc: Run a k6 profile and send its metrics to Prometheus (PROFILE=smoke|load|stress|spike|soak|breakpoint)

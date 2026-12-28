@@ -27,6 +27,10 @@ spec:
           image: otel/opentelemetry-collector-contrib:0.167.0
           imagePullPolicy: IfNotPresent
           args: [--config=/etc/otelcol/config.yaml]
+          env:
+            # Share of the traces that reach Zipkin. Errors are always kept.
+            - name: OTEL_TRACE_SAMPLE_PERCENT
+              value: "100"
           ports:
             - name: otlp-grpc
               containerPort: 4317

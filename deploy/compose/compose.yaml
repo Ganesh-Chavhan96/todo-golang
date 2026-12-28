@@ -156,6 +156,10 @@ services:
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
     command: [--config=/etc/otelcol/config.yaml]
+    environment:
+      # Share of the traces that reach Zipkin. Errors are always kept.
+      # "task load:up" sets 10.
+      OTEL_TRACE_SAMPLE_PERCENT: ${OTEL_TRACE_SAMPLE_PERCENT:-100}
     volumes:
       - ./otel-collector.yaml:/etc/otelcol/config.yaml:ro
       # The collector image has no shell or HTTP client, so the health check
@@ -174,6 +178,13 @@ services:
 
   zipkin:
     image: openzipkin/zipkin:3.6.1
+    environment:
+      # Spans are kept in memory. The oldest are dropped at the cap, which fits
+      # in the heap, and the rest of the limit is for the JVM outside the heap.
+      JAVA_OPTS: -Xms512m -Xmx512m -XX:+ExitOnOutOfMemoryError
+      MEM_MAX_SPANS: "100000"
+    mem_limit: 1g
+    restart: on-failure
     ports:
       - 127.0.0.1:9411:9411
     healthcheck:

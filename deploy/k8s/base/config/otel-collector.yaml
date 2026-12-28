@@ -12,6 +12,28 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
+processors:
+  # Decides per trace, so that a trace with an error is kept as a whole. Only
+  # traces are sampled: Prometheus scrapes the metrics from the services, so
+  # request rates, latencies and errors still count every request.
+  tail_sampling:
+    # Spans that arrive later follow the decision of their trace.
+    decision_wait: 5s
+    # Traces held in memory. The oldest is decided early when it is full.
+    num_traces: 20000
+    decision_cache:
+      sampled_cache_size: 100000
+    # A trace is kept if any policy matches.
+    policies:
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: share
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: ${env:OTEL_TRACE_SAMPLE_PERCENT:-100}
+
 exporters:
   zipkin:
     endpoint: http://zipkin:9411/api/v2/spans
@@ -21,4 +43,5 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
+      processors: [tail_sampling]
       exporters: [zipkin]
