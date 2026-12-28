@@ -139,8 +139,9 @@ func (s *Store) SetPasswordRevokeOthers(ctx context.Context, userID, hash, keepF
 		if err != nil || len(families) == 0 {
 			return err
 		}
-		// Inside the transaction, so that a failure leaves the password as it
-		// was, and no rotation of these families can run in between.
+		// The service only takes note of the families here, and revokes them in
+		// Valkey after the commit, so that no write waits on the network. An
+		// error from revoke rolls the change back.
 		return revoke(ctx, families)
 	})
 	if err != nil {

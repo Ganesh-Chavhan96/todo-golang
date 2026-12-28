@@ -26,4 +26,4 @@ As an operator, I want a defined fail policy, so that an outage never lets revok
 
 - AC-27.1: Revocation checks fail closed. Authenticated requests get 503 `unavailable`
 - AC-27.2: Rate limits fail open. The warning log and metric are checked in integration tests, not in e2e
-- AC-27.3: The board cache never hides a write. When only the cache fails, it's bypassed, which integration tests cover
+- AC-27.3: The board never hides a write. A board cache is future work, not implemented in v1; the board reads go straight to SQLite

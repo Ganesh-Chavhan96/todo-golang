@@ -129,7 +129,8 @@ Pagination is cursor-based on every list: projects, board columns, trash and inv
 ### Data
 
 - Each service has its own SQLite database with goose migrations
-- Valkey holds the revocation list, rate-limit counters and a board read cache
+- Valkey holds the revocation list and rate-limit counters
+- Future work: a board read cache. It is not implemented in v1; the board reads go straight to SQLite
 
 ### Code layout and conventions
 
@@ -323,6 +324,6 @@ Decided in the [Phase 2 design](../design/phase2-design.md).
 | Question | Answer |
 |---|---|
 | Password hashing | argon2id (64 MiB, t=3, p=2) |
-| Fail-open/closed policy | Revocation checks fail closed (503). Rate limits fail open, with a warning log and a metric. The board cache is bypassed |
+| Fail-open/closed policy | Revocation checks fail closed (503). Rate limits fail open, with a warning log and a metric. A board cache is future work, not implemented in v1 |
 | Task runner | Taskfile (go-task v3) |
 | Can collaborators view the trash? | Yes, but they can't restore or permanently delete |
